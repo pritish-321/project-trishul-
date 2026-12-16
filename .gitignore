@@ -1,0 +1,11 @@
+# Virtual environment & Python bytecode caches
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+worlds/._*.wbproj

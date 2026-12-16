@@ -1,0 +1,384 @@
+#VRML_SIM R2025a utf8
+# Project Trishul Custom Quadcopter PROTO
+# Coordinate Convention: Body FLU (+X Forward, +Y Left, +Z Up)
+# Sensors: Downward-facing Camera, Accelerometer, Gyro (NO GPS)
+
+PROTO TrishulDrone [
+  field SFVec3f    translation     0 0 8
+  field SFRotation rotation        0 0 1 0
+  field SFString   name            "TrishulDrone"
+  field SFString   controller      "trishul_controller"
+  field SFBool     supervisor      TRUE
+  field SFFloat    cameraFov       1.0472
+  field SFInt32    cameraWidth     320
+  field SFInt32    cameraHeight    240
+]
+{
+  Robot {
+    translation IS translation
+    rotation IS rotation
+    name IS name
+    controller IS controller
+    supervisor IS supervisor
+    children [
+      # Central fuselage
+      Shape {
+        appearance PBRAppearance {
+          baseColor 0.16 0.18 0.21
+          roughness 0.45
+          metalness 0.35
+        }
+        geometry Box {
+          size 0.34 0.16 0.07
+        }
+      }
+      # Upper avionics canopy
+      Transform {
+        translation 0 0 0.045
+        children [
+          Shape {
+            appearance PBRAppearance {
+              baseColor 0.24 0.27 0.30
+              roughness 0.35
+              metalness 0.2
+            }
+            geometry Box {
+              size 0.22 0.12 0.035
+            }
+          }
+        ]
+      }
+      # Forward heading indicator LEDs (+X Forward)
+      Transform {
+        translation 0.175 0.04 0.01
+        children [
+          Shape {
+            appearance PBRAppearance {
+              baseColor 0.1 0.95 0.3
+              emissiveColor 0.1 0.9 0.25
+              roughness 0.2
+            }
+            geometry Sphere {
+              radius 0.014
+            }
+          }
+        ]
+      }
+      Transform {
+        translation 0.175 -0.04 0.01
+        children [
+          Shape {
+            appearance PBRAppearance {
+              baseColor 0.1 0.95 0.3
+              emissiveColor 0.1 0.9 0.25
+              roughness 0.2
+            }
+            geometry Sphere {
+              radius 0.014
+            }
+          }
+        ]
+      }
+      # Rear indicator LED (-X Back)
+      Transform {
+        translation -0.175 0 0.01
+        children [
+          Shape {
+            appearance PBRAppearance {
+              baseColor 0.95 0.15 0.15
+              emissiveColor 0.85 0.1 0.1
+              roughness 0.2
+            }
+            geometry Sphere {
+              radius 0.015
+            }
+          }
+        ]
+      }
+      # Landing skids
+      Transform {
+        translation 0 0.11 -0.07
+        rotation 0 1 0 1.5707963
+        children [
+          Shape {
+            appearance PBRAppearance {
+              baseColor 0.12 0.12 0.14
+              roughness 0.6
+            }
+            geometry Cylinder {
+              height 0.30
+              radius 0.008
+            }
+          }
+        ]
+      }
+      Transform {
+        translation 0 -0.11 -0.07
+        rotation 0 1 0 1.5707963
+        children [
+          Shape {
+            appearance PBRAppearance {
+              baseColor 0.12 0.12 0.14
+              roughness 0.6
+            }
+            geometry Cylinder {
+              height 0.30
+              radius 0.008
+            }
+          }
+        ]
+      }
+      # Four arms (+45, -45, +135, -135 deg)
+      Transform {
+        translation 0.18 0.18 0.01
+        rotation 0 0 1 0.785398
+        children [
+          Shape {
+            appearance PBRAppearance {
+              baseColor 0.22 0.24 0.26
+              roughness 0.4
+              metalness 0.5
+            }
+            geometry Box {
+              size 0.28 0.025 0.018
+            }
+          }
+        ]
+      }
+      Transform {
+        translation 0.18 -0.18 0.01
+        rotation 0 0 1 -0.785398
+        children [
+          Shape {
+            appearance PBRAppearance {
+              baseColor 0.22 0.24 0.26
+              roughness 0.4
+              metalness 0.5
+            }
+            geometry Box {
+              size 0.28 0.025 0.018
+            }
+          }
+        ]
+      }
+      Transform {
+        translation -0.18 0.18 0.01
+        rotation 0 0 1 -0.785398
+        children [
+          Shape {
+            appearance PBRAppearance {
+              baseColor 0.22 0.24 0.26
+              roughness 0.4
+              metalness 0.5
+            }
+            geometry Box {
+              size 0.28 0.025 0.018
+            }
+          }
+        ]
+      }
+      Transform {
+        translation -0.18 -0.18 0.01
+        rotation 0 0 1 0.785398
+        children [
+          Shape {
+            appearance PBRAppearance {
+              baseColor 0.22 0.24 0.26
+              roughness 0.4
+              metalness 0.5
+            }
+            geometry Box {
+              size 0.28 0.025 0.018
+            }
+          }
+        ]
+      }
+      # Front-Left Propeller
+      HingeJoint {
+        jointParameters HingeJointParameters {
+          axis 0 0 1
+          anchor 0.27 0.27 0.03
+        }
+        device [
+          RotationalMotor {
+            name "prop_fl"
+            maxVelocity 120
+            sound ""
+          }
+        ]
+        endPoint Solid {
+          translation 0.27 0.27 0.03
+          name "rotor_fl"
+          physics Physics {
+            density -1
+            mass 0.01
+            centerOfMass [ 0 0 0 ]
+            inertiaMatrix [ 1.0e-4 1.0e-4 1.0e-4 0 0 0 ]
+          }
+          children [
+            Shape {
+              appearance PBRAppearance {
+                baseColor 0.08 0.75 0.35
+                roughness 0.3
+              }
+              geometry Box {
+                size 0.24 0.022 0.005
+              }
+            }
+          ]
+        }
+      }
+      # Front-Right Propeller
+      HingeJoint {
+        jointParameters HingeJointParameters {
+          axis 0 0 1
+          anchor 0.27 -0.27 0.03
+        }
+        device [
+          RotationalMotor {
+            name "prop_fr"
+            maxVelocity 120
+            sound ""
+          }
+        ]
+        endPoint Solid {
+          translation 0.27 -0.27 0.03
+          name "rotor_fr"
+          physics Physics {
+            density -1
+            mass 0.01
+            centerOfMass [ 0 0 0 ]
+            inertiaMatrix [ 1.0e-4 1.0e-4 1.0e-4 0 0 0 ]
+          }
+          children [
+            Shape {
+              appearance PBRAppearance {
+                baseColor 0.08 0.75 0.35
+                roughness 0.3
+              }
+              geometry Box {
+                size 0.24 0.022 0.005
+              }
+            }
+          ]
+        }
+      }
+      # Rear-Left Propeller
+      HingeJoint {
+        jointParameters HingeJointParameters {
+          axis 0 0 1
+          anchor -0.27 0.27 0.03
+        }
+        device [
+          RotationalMotor {
+            name "prop_rl"
+            maxVelocity 120
+            sound ""
+          }
+        ]
+        endPoint Solid {
+          translation -0.27 0.27 0.03
+          name "rotor_rl"
+          physics Physics {
+            density -1
+            mass 0.01
+            centerOfMass [ 0 0 0 ]
+            inertiaMatrix [ 1.0e-4 1.0e-4 1.0e-4 0 0 0 ]
+          }
+          children [
+            Shape {
+              appearance PBRAppearance {
+                baseColor 0.85 0.25 0.2
+                roughness 0.3
+              }
+              geometry Box {
+                size 0.24 0.022 0.005
+              }
+            }
+          ]
+        }
+      }
+      # Rear-Right Propeller
+      HingeJoint {
+        jointParameters HingeJointParameters {
+          axis 0 0 1
+          anchor -0.27 -0.27 0.03
+        }
+        device [
+          RotationalMotor {
+            name "prop_rr"
+            maxVelocity 120
+            sound ""
+          }
+        ]
+        endPoint Solid {
+          translation -0.27 -0.27 0.03
+          name "rotor_rr"
+          physics Physics {
+            density -1
+            mass 0.01
+            centerOfMass [ 0 0 0 ]
+            inertiaMatrix [ 1.0e-4 1.0e-4 1.0e-4 0 0 0 ]
+          }
+          children [
+            Shape {
+              appearance PBRAppearance {
+                baseColor 0.85 0.25 0.2
+                roughness 0.3
+              }
+              geometry Box {
+                size 0.24 0.022 0.005
+              }
+            }
+          ]
+        }
+      }
+      # Downward-facing Camera: +pi/2 around +Y points +X optical axis straight down (-Z)
+      # Image Top (+Z_cam) -> Drone Forward (+X), Image Left (+Y_cam) -> Drone Left (+Y)
+      Camera {
+        translation 0 0 -0.055
+        rotation 0 1 0 1.5707963
+        name "downward_camera"
+        fieldOfView IS cameraFov
+        width IS cameraWidth
+        height IS cameraHeight
+        near 0.1
+        far 250.0
+        antiAliasing TRUE
+        children [
+          Shape {
+            appearance PBRAppearance {
+              baseColor 0.05 0.05 0.07
+              roughness 0.2
+              metalness 0.8
+            }
+            geometry Cylinder {
+              height 0.03
+              radius 0.022
+            }
+          }
+        ]
+      }
+      # Inertial Measurement Unit (Body FLU frame)
+      Accelerometer {
+        name "imu_accel"
+      }
+      Gyro {
+        name "imu_gyro"
+      }
+    ]
+    boundingObject Box {
+      size 0.48 0.48 0.14
+    }
+    physics Physics {
+      density -1
+      mass 1.5
+      centerOfMass [ 0 0 0 ]
+      inertiaMatrix [ 0.022 0.022 0.038 0 0 0 ]
+      damping Damping {
+        linear 0.12
+        angular 0.22
+      }
+    }
+  }
+}

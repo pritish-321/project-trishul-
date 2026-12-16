@@ -1,0 +1,27 @@
+{
+  "sync_stats": {
+    "camera_frames_seen": 833,
+    "imu_samples_consumed": 2497,
+    "dropped_camera_frames": 0,
+    "missing_imu_gaps": 0,
+    "out_of_order_imu": 0,
+    "duplicate_imu_rejected": 0,
+    "max_imu_dt_s": 0.010000000000001563,
+    "sync_errors": 0
+  },
+  "events": [
+    {
+      "event_id": 1,
+      "trigger_source": "SCHEDULED_A2",
+      "start_time_sim": 6.01,
+      "expected_end_time_sim": 9.01,
+      "actual_end_time_sim": 9.01,
+      "suppressed_frames": 100,
+      "recovery_time_s": 0.030000000000001137,
+      "recovery_frames": 2,
+      "pre_recovery_sigma_xy_m": 0.6097063482714977,
+      "post_recovery_sigma_xy_m": 0.41122774508320326,
+      "correction_norm_m": 1.1759205461949909
+    }
+  ]
+}

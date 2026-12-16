@@ -1,0 +1,18 @@
+{
+  "num_samples": 667,
+  "duration_s": 19.979999999999997,
+  "rmse_xy_m": 3.051115402180549,
+  "mean_error_m": 2.8359970148322002,
+  "max_error_m": 6.381246951694708,
+  "final_drift_m": 6.381246951694708,
+  "rmse_sim2_aligned_m": 0.8857702396612885,
+  "sim2_scale": 0.9317981111492623,
+  "gt_path_length_m": 66.23986293592839,
+  "vo_path_length_m": 68.93300460774577,
+  "scale_ratio": 1.0406574161305613,
+  "mean_processing_ms": 2.952589205397301,
+  "mean_vo_fps": 27.273813813813813,
+  "mean_features": 82.06296851574213,
+  "mean_inliers": 81.24287856071965,
+  "lost_frames": 1
+}

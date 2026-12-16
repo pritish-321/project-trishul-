@@ -1,0 +1,18 @@
+{
+  "num_samples": 2327,
+  "duration_s": 69.78,
+  "rmse_xy_m": 0.0,
+  "mean_error_m": 0.0,
+  "max_error_m": 0.0,
+  "final_drift_m": 0.0,
+  "rmse_sim2_aligned_m": 0.0,
+  "sim2_scale": 1.0,
+  "gt_path_length_m": 0.0,
+  "vo_path_length_m": 0.0,
+  "scale_ratio": 1.0,
+  "mean_processing_ms": 2.167922647185217,
+  "mean_vo_fps": 31.02164230438521,
+  "mean_features": 108.9531585732703,
+  "mean_inliers": 108.90631714654062,
+  "lost_frames": 1
+}

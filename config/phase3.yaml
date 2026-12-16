@@ -1,0 +1,139 @@
+# Project Trishul - Phase 3 Configuration: VIO + A2 Smoke Screen Blackout Challenge
+# Coordinate System: Webots ENU (X=East, Y=North, Z=Up), Body FLU (+X=Forward, +Y=Left, +Z=Up)
+
+simulation:
+  basic_time_step_ms: 10          # 10 ms -> 100 Hz physics & IMU base clock
+  real_time_factor: 1.0
+  random_seed: 42
+  headless: false
+
+environment:
+  world_file: "worlds/trishul_battlefield.wbt"
+  size_x_m: 100.0
+  size_y_m: 100.0
+  terrain_resolution: 101
+  max_elevation_m: 1.6
+  num_buildings: 18
+  num_craters: 8
+  num_rubble_clusters: 26
+  num_vegetation_patches: 22
+  num_landmarks: 8
+  home_base: [0.0, 0.0, 0.0]
+  texture_seed: 101
+
+drone:
+  def_name: "TRISHUL_DRONE"
+  spawn_position: [0.0, 0.0, 8.0]
+  spawn_yaw_rad: 0.0
+  mass_kg: 1.5
+  max_horizontal_speed_mps: 5.0
+  boost_multiplier: 1.8
+  max_vertical_speed_mps: 2.5
+  max_yaw_rate_radps: 1.8
+  max_horizontal_accel_mps2: 6.0
+  min_altitude_m: 1.5
+  max_altitude_m: 30.0
+  hover_altitude_m: 8.0
+
+autopilot:
+  enabled_on_start: false
+  trajectory_type: "figure_eight"
+  figure_eight_radius_x_m: 22.0
+  figure_eight_radius_y_m: 14.0
+  cruise_speed_mps: 3.5
+  speed_modulation_amplitude: 0.35
+  altitude_m: 8.0
+  altitude_variation_m: 0.0
+  loop_repeat: true
+  patrol_waypoints:
+    - [0.0, 0.0, 8.0, 2.5]
+    - [18.0, 0.0, 8.0, 4.0]
+    - [24.0, 16.0, 9.5, 5.0]
+    - [0.0, 14.0, 8.0, 3.0]
+    - [-24.0, 10.0, 8.0, 4.5]
+    - [-24.0, -16.0, 8.0, 3.5]
+    - [12.0, -18.0, 9.0, 4.0]
+    - [0.0, 0.0, 8.0, 2.5]
+
+camera:
+  device_name: "downward_camera"
+  topic: "/camera/image_raw"
+  width: 320
+  height: 240
+  fov_rad: 1.0472
+  sampling_period_ms: 30          # 30 ms -> 33.33 Hz nominal
+  pixel_format: "BGR8"
+  save_snapshots: false
+  snapshot_dir: "logs/phase3/snapshots"
+
+imu:
+  accel_device_name: "imu_accel"
+  gyro_device_name: "imu_gyro"
+  topic: "/imu/data"
+  sampling_period_ms: 10          # 10 ms -> 100.0 Hz nominal
+  gravity_mps2: 9.81
+  noise:
+    enabled: true
+    seed: 42
+    accel_noise_std_mps2: 0.04
+    gyro_noise_std_radps: 0.005
+    accel_bias_mps2: [0.02, -0.015, 0.03]
+    gyro_bias_radps: [0.001, -0.0015, 0.0008]
+    accel_bias_drift_rw_mps2_sqrt_s: 0.002
+    gyro_bias_drift_rw_radps_sqrt_s: 0.0002
+
+logging:
+  log_dir: "logs/phase3"
+  ground_truth_csv: "logs/phase3/ground_truth.csv"
+  imu_csv: "logs/phase3/imu_data.csv"
+  vo_csv: "logs/phase3/vo_baseline.csv"
+  vio_csv: "logs/phase3/vio_odometry.csv"
+  imu_only_csv: "logs/phase3/imu_only.csv"
+  blackout_json: "logs/phase3/blackout_events.json"
+  session_meta_json: "logs/phase3/session_meta.json"
+  log_imu_csv: true
+  log_vo_csv: true
+  log_vio_csv: true
+
+visual_odometry:
+  enabled: true
+  assumed_altitude_m: 8.0
+  max_features: 180
+  min_features: 45
+  quality_level: 0.01
+  min_distance_px: 10
+  lk_win_size: 21
+  lk_max_level: 3
+  fb_max_error_px: 1.5
+  ransac_reproj_thresh_px: 2.0
+  min_inliers: 12
+  min_inlier_ratio: 0.35
+  max_step_translation_m: 1.5
+  max_step_yaw_rad: 0.45
+  min_image_std: 3.0
+
+vio:
+  enabled: true
+  accel_noise_std: 0.12
+  gyro_noise_std: 0.015
+  accel_bias_rw: 0.005
+  gyro_bias_rw: 0.0005
+  visual_vel_std_mps: 0.18
+  visual_yaw_std_rad: 0.035
+  gravity_gate_mps2: 1.2
+  gravity_meas_std: 0.18
+  vertical_vel_damping_std: 0.65
+  mahalanobis_gate_normal: 16.0
+  mahalanobis_gate_recovery: 25.0
+
+blackout:
+  enabled: true
+  scheduled: true
+  start_time_s: 6.0
+  duration_s: 3.0
+
+diagnostics:
+  enabled: true
+  window_name: "Project Trishul - Phase 3 VIO & A2 Blackout Diagnostics"
+  refresh_period_ms: 33
+  display_scale: 1.5

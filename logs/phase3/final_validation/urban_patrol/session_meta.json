@@ -1,0 +1,80 @@
+{
+  "project": "Project Trishul: Tactical Dead Reckoning",
+  "phase": 3,
+  "generated_utc": "2026-12-16T04:11:43.596152+00:00",
+  "coordinate_convention": {
+    "world_frame": "ENU (+X East, +Y North, +Z Up)",
+    "body_frame": "FLU (+X Forward, +Y Left, +Z Up)",
+    "gravity_mps2": [
+      0.0,
+      0.0,
+      -9.81
+    ],
+    "accelerometer_convention": "Proper acceleration R_wb^T * (a_world - g_world)"
+  },
+  "streams": {
+    "camera": {
+      "topic": "/camera/image_raw",
+      "width": 320,
+      "height": 240,
+      "pixel_format": "BGR8",
+      "nominal_hz": 33.333,
+      "fov_rad": 1.0472
+    },
+    "imu": {
+      "topic": "/imu/data",
+      "accel_unit": "m/s^2",
+      "gyro_unit": "rad/s",
+      "nominal_hz": 100.0,
+      "noise": {
+        "enabled": true,
+        "seed": 42,
+        "accel_noise_std_mps2": 0.04,
+        "gyro_noise_std_radps": 0.005,
+        "accel_bias_mps2": [
+          0.02,
+          -0.015,
+          0.03
+        ],
+        "gyro_bias_radps": [
+          0.001,
+          -0.0015,
+          0.0008
+        ],
+        "accel_bias_drift_rw_mps2_sqrt_s": 0.002,
+        "gyro_bias_drift_rw_radps_sqrt_s": 0.0002
+      }
+    }
+  },
+  "ground_truth": {
+    "isolated": true,
+    "gps_present": false,
+    "csv_path": "logs/phase3/final_validation/urban_patrol/ground_truth.csv"
+  },
+  "runtime_summary": {
+    "camera_samples": 833,
+    "camera_measured_sim_hz": 33.33,
+    "camera_measured_wall_hz": 30.27,
+    "camera_dropped_seq": 0,
+    "camera_delayed_samples": 0,
+    "imu_samples": 2499,
+    "imu_measured_sim_hz": 100.0,
+    "imu_measured_wall_hz": 86.13,
+    "vo_enabled": true,
+    "vo_mean_processing_ms": 2.795,
+    "vo_fps": 30.27,
+    "vo_final_rel_xy": [
+      -22.202,
+      -6.185
+    ],
+    "vio_enabled": true,
+    "vio_mean_processing_ms": 5.922,
+    "vio_fps": 30.3,
+    "vio_final_xyz": [
+      -24.122,
+      -3.696,
+      -1.365
+    ],
+    "blackout_events": 1
+  }
+}
