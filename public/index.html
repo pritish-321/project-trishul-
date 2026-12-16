@@ -3,151 +3,330 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Project Trishul — Tactical Dead Reckoning (VIO + A2 Blackout)</title>
-  <link rel="stylesheet" href="styles.css" />
+  <title>Project Trishul — Ground-Control Monitoring Station (VIO + A2 Blackout)</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1018'/%3E%3Cpath d='M32 10 L50 48 L32 40 L14 48 Z' fill='%2338bdf8'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <header class="topbar">
-    <div>
+    <div class="topbar-title">
       <div class="eyebrow">GITACVPS001 · TRACK A · GPS-INDEPENDENT DRONE NAVIGATION</div>
-      <h1>Project Trishul: Tactical Dead Reckoning</h1>
+      <h1>Project Trishul: Ground-Control &amp; VIO Monitoring Station</h1>
       <p class="subtitle">
-        Interactive 3D Battlefield Replay &amp; A2 3-Second Smoke Screen Blackout Telemetry (Webots R2025a Runs)
+        Recorded Webots R2025a Flight Telemetry Replay · 15-State ES-EKF VIO · A2 3.00s Camera Blackout Verification
       </p>
     </div>
     <div class="badge-group">
-      <span class="badge ok">24/24 Pytest Passing</span>
+      <span class="badge replay">RECORDED WEBOTS REPLAY</span>
       <span class="badge info">15-State ES-EKF VIO</span>
-      <span class="badge warn">Webots 3D Runs Locally · Cloud Replay</span>
+      <span class="badge ok">24/24 Pytest Verified</span>
+      <span class="badge warn">Live 3D Sim Requires Local Webots</span>
     </div>
   </header>
 
   <main class="container">
-    <section class="controls-bar card">
-      <div class="tabs" id="run-tabs"></div>
-      <div class="playback-controls">
-        <button id="btn-play" class="btn primary">Pause</button>
-        <button id="btn-reset" class="btn">Reset</button>
-        <button id="btn-view" class="btn accent-outline">View: 3D Tactical</button>
-        <button id="btn-follow" class="btn">Camera: Free Orbit</button>
-        <label class="speed-label">
-          Speed
-          <select id="speed-select">
-            <option value="1">1x</option>
-            <option value="2" selected>2x</option>
-            <option value="5">5x</option>
-          </select>
-        </label>
-        <input type="range" id="scrubber" min="0" max="100" value="0" />
-        <span id="time-readout" class="mono">0.00s / 0.00s</span>
+    <!-- Panel 1: Simulation Overview & Replay Controls -->
+    <section class="card panel-overview" aria-label="Simulation Overview and Replay Controls">
+      <div class="overview-top">
+        <div class="overview-meta">
+          <div class="overview-badges">
+            <span class="source-pill">SOURCE: SAVED LOGS (REPLAY)</span>
+            <span id="phase-badge" class="phase-pill">PHASE --</span>
+            <span id="playback-status" class="status-pill paused">PAUSED</span>
+          </div>
+          <h2 id="run-title">Loading Flight Run...</h2>
+          <p id="run-subtitle" class="muted">Waiting for recorded telemetry bundle (./data/runs.json)...</p>
+        </div>
+        <div class="overview-right">
+          <div id="mode-pill" class="mode-pill">INITIALIZING</div>
+          <div class="time-box">
+            <span class="time-label">SIMULATION TIME</span>
+            <strong id="time-readout" class="mono">0.00s / 0.00s</strong>
+          </div>
+        </div>
+      </div>
+
+      <div id="load-error" class="load-error hidden" role="alert"></div>
+
+      <div class="controls-bar">
+        <div class="tabs" id="run-tabs" role="tablist" aria-label="Recorded Scenarios"></div>
+        <div class="playback-controls">
+          <button id="btn-play" class="btn primary" type="button">Play</button>
+          <button id="btn-reset" class="btn" type="button">Reset</button>
+          <button id="btn-view" class="btn accent-outline" type="button">View: 3D Tactical</button>
+          <button id="btn-follow" class="btn" type="button">Camera: Free Orbit</button>
+          <label class="speed-label" for="speed-select">
+            Speed
+            <select id="speed-select">
+              <option value="0.5">0.5x</option>
+              <option value="1" selected>1x</option>
+              <option value="2">2x</option>
+              <option value="5">5x</option>
+            </select>
+          </label>
+          <div class="scrubber-wrap">
+            <input type="range" id="scrubber" min="0" max="0" value="0" aria-label="Simulation Timeline Scrubber" />
+          </div>
+        </div>
       </div>
     </section>
 
+    <!-- Primary Tactical Grid -->
     <section class="grid-main">
-      <div class="card canvas-card">
-        <div class="card-header">
-          <div>
-            <h2 id="run-title">Loading Flight Run...</h2>
-            <p id="run-subtitle" class="muted"></p>
+      <!-- Left Column: Panel 2 (3D Battlefield) + Panel 6 (VO vs VIO vs IMU Comparison) -->
+      <div class="main-col">
+        <!-- Panel 2: 3D Tactical Battlefield -->
+        <article class="card panel-battlefield">
+          <div class="card-header">
+            <div>
+              <span class="panel-tag">PANEL 2 · TACTICAL ENVIRONMENT</span>
+              <h3>3D Tactical Battlefield &amp; Multi-Estimator Trajectories</h3>
+            </div>
+            <span id="world-dims" class="muted mono">100m × 100m ENU · trishul_battlefield.wbt</span>
           </div>
-          <div id="mode-pill" class="mode-pill">INITIALIZING</div>
-        </div>
-        <div id="blackout-banner" class="blackout-banner hidden">
-          A2 CAMERA BLACKOUT ACTIVE — VIRTUAL CAMERA FRAMES SUPPRESSED · IMU-ONLY PROPAGATION RUNNING
-        </div>
-        <div class="canvas-wrap">
-          <canvas id="traj-canvas" width="780" height="470"></canvas>
-          <div class="canvas-hint" id="canvas-hint">Drag to orbit 3D battlefield · Scroll to zoom</div>
-        </div>
-        <div class="legend">
-          <span><i class="swatch gt"></i>Ground Truth (Eval Only)</span>
-          <span><i class="swatch vio"></i>Fused VIO (15-State ES-EKF)</span>
-          <span><i class="swatch blk"></i>Blackout Window (IMU-Only)</span>
-          <span><i class="swatch vo"></i>Camera-Only VO</span>
-          <span><i class="swatch imu"></i>IMU-Only Baseline</span>
-        </div>
 
-        <div class="chart-wrap">
-          <div class="chart-title">
-            <span>Position Error &amp; ES-EKF Uncertainty Timeline (Red Band = 3.00s Camera Blackout)</span>
-            <span class="muted">Green: VIO Error · Orange: IMU-Only Error · Cyan: σXY</span>
+          <div id="blackout-banner" class="blackout-banner hidden">
+            A2 CAMERA BLACKOUT ACTIVE — VIRTUAL CAMERA FRAMES SUPPRESSED (0 FPS) · IMU-ONLY PROPAGATION RUNNING
           </div>
-          <canvas id="error-canvas" width="780" height="145"></canvas>
-        </div>
+
+          <div class="canvas-wrap">
+            <canvas id="traj-canvas" width="800" height="440"></canvas>
+            <div class="canvas-hint" id="canvas-hint">Drag to orbit 3D battlefield · Scroll to zoom</div>
+          </div>
+
+          <div class="legend">
+            <span><i class="swatch gt"></i>Ground Truth (Eval Only, Z = gt[2])</span>
+            <span><i class="swatch vio"></i>Fused VIO (ES-EKF, Z = vio[2])</span>
+            <span><i class="swatch vo"></i>Camera-Only VO (Planar @ gt[2])</span>
+            <span><i class="swatch imu"></i>IMU-Only Baseline (Planar @ gt[2])</span>
+            <span><i class="swatch blk"></i>A2 Blackout Markers</span>
+            <span><i class="swatch shadow"></i>GT Ground Shadow (0.05m)</span>
+          </div>
+        </article>
+
+        <!-- Panel 6: VO vs VIO vs IMU Comparison -->
+        <article class="card panel-comparison-charts">
+          <div class="card-header">
+            <div>
+              <span class="panel-tag">PANEL 6 · ESTIMATOR COMPARISON</span>
+              <h3>VO vs VIO vs IMU Comparison (Error, Uncertainty &amp; 2D Path)</h3>
+            </div>
+            <span class="muted mono" id="comp-summary">Synced to Replay Clock</span>
+          </div>
+
+          <div class="comparison-split">
+            <div class="chart-pane">
+              <div class="chart-title">
+                <span>Position Error &amp; σXY Uncertainty vs Time (Red Band = A2 Blackout)</span>
+                <span class="muted">Green: VIO · Cyan: VO · Orange: IMU · Sky: σXY</span>
+              </div>
+              <canvas id="error-canvas" width="520" height="210"></canvas>
+            </div>
+            <div class="chart-pane">
+              <div class="chart-title">
+                <span>Synchronized 2D Top-Down Estimator Overlay</span>
+                <span class="muted">ENU (m)</span>
+              </div>
+              <canvas id="traj2d-canvas" width="260" height="210"></canvas>
+            </div>
+          </div>
+        </article>
       </div>
 
+      <!-- Right Column: Panel 3 (Virtual Camera Status) + Panel 7 (A2 Blackout Monitor) -->
       <div class="side-stack">
-        <div class="card">
+        <!-- Panel 3: Virtual Downward Camera Feed -->
+        <article class="card panel-camera">
           <div class="cam-header">
-            <h3>Virtual Downward Camera Feed (Replay)</h3>
-            <span id="cam-feed-badge" class="cam-badge">33.3 Hz ACTIVE</span>
+            <div>
+              <span class="panel-tag">PANEL 3 · VISUAL SENSOR (/camera/image_raw)</span>
+              <h3>Virtual Downward Camera Status</h3>
+            </div>
+            <span id="cam-feed-badge" class="cam-badge">NO FRAME</span>
           </div>
-          <canvas id="cam-canvas" width="360" height="210"></canvas>
-          <p class="muted cam-caption">
-            Telemetry reconstruction of downward terrain motion, tracked LK features/inliers, and A2 blackout gate.
-          </p>
-        </div>
 
-        <div class="card">
-          <h3>Live Replay Telemetry</h3>
-          <div class="telemetry-grid">
-            <div class="stat"><span>Sim Time</span><strong id="t-sim" class="mono">--</strong></div>
-            <div class="stat"><span>Camera Status</span><strong id="t-cam" class="mono">--</strong></div>
+          <div id="cam-notice" class="cam-notice">
+            <div class="cam-notice-head">RAW PIXEL FRAMES NOT RECORDED IN LOGS</div>
+            <p id="cam-notice-body">
+              <code>save_snapshots: false</code> in repository config. Live <code>320×240 BGR8</code> camera video requires running Webots R2025a locally; below are genuine recorded feature-tracking &amp; RANSAC outputs.
+            </p>
+          </div>
+
+          <div id="cam-blackout-box" class="cam-blackout-box hidden">
+            <strong>A2 CAMERA BLACKOUT — FRAMES SUPPRESSED (0 FPS)</strong>
+            <span>Smoke screen active: visual updates halted, ES-EKF propagating on 100 Hz IMU.</span>
+          </div>
+
+          <div class="telemetry-grid compact-grid">
+            <div class="stat"><span>Camera Stream</span><strong id="t-cam" class="mono">--</strong></div>
             <div class="stat"><span>Tracked Features</span><strong id="t-feat" class="mono">--</strong></div>
             <div class="stat"><span>RANSAC Inliers</span><strong id="t-inl" class="mono">--</strong></div>
-            <div class="stat"><span>VIO Pos Error</span><strong id="t-err" class="mono">--</strong></div>
-            <div class="stat"><span>Uncertainty σXY</span><strong id="t-sig" class="mono">--</strong></div>
-            <div class="stat"><span>IMU-Only Error</span><strong id="t-imu-err" class="mono">--</strong></div>
-            <div class="stat"><span>Heading (Yaw)</span><strong id="t-yaw" class="mono">--</strong></div>
+            <div class="stat"><span>Inlier Ratio</span><strong id="t-inlier-pct" class="mono">--</strong></div>
+            <div class="stat"><span>Tracking Confidence</span><strong id="t-conf" class="mono">--</strong></div>
+            <div class="stat"><span>Tracking Status</span><strong id="t-tstat" class="mono">--</strong></div>
           </div>
-        </div>
 
-        <div class="card">
-          <h3>Verified Run Metrics (Uniform 0.01s Grid)</h3>
-          <div id="metrics-list" class="metrics-list"></div>
-        </div>
+          <div class="chart-wrap">
+            <div class="chart-title">
+              <span>Recorded Tracked Features vs RANSAC Inliers</span>
+              <span class="muted">Sky: Features · Green: Inliers</span>
+            </div>
+            <canvas id="feat-canvas" width="420" height="145"></canvas>
+          </div>
+        </article>
+
+        <!-- Panel 7: A2 Blackout Monitor -->
+        <article class="card panel-blackout">
+          <div class="card-header">
+            <div>
+              <span class="panel-tag">PANEL 7 · A2 SMOKE SCREEN GATE</span>
+              <h3>A2 Blackout &amp; Visual Recovery Monitor</h3>
+            </div>
+            <span id="blk-state-pill" class="blk-pill">NORMAL</span>
+          </div>
+
+          <div id="blk-live-progress" class="blk-progress">
+            <div class="blk-progress-row">
+              <span id="blk-phase-label">Blackout Timeline Status</span>
+              <strong id="blk-countdown" class="mono">--</strong>
+            </div>
+            <div class="blk-bar-track">
+              <div id="blk-bar-fill" class="blk-bar-fill"></div>
+            </div>
+          </div>
+
+          <div class="metrics-list" id="blk-details"></div>
+        </article>
       </div>
     </section>
 
-    <section class="grid-secondary">
-      <div class="card">
-        <h3>Official Evaluation Comparison Plot</h3>
-        <p class="muted">Generated offline by <code>main.py --evaluate-phase3</code> / <code>--evaluate</code> from actual Webots runs.</p>
-        <img id="eval-plot" class="plot-img" alt="Evaluation Comparison Plot" />
-      </div>
+    <!-- Telemetry & Estimator Trio Grid: Panel 4 (IMU) | Panel 5 (VIO) | Panel 8 (Performance & Sync) -->
+    <section class="grid-trio">
+      <!-- Panel 4: IMU Monitoring -->
+      <article class="card panel-imu">
+        <div class="card-header">
+          <div>
+            <span class="panel-tag">PANEL 4 · INERTIAL SENSOR (/imu/data)</span>
+            <h3>IMU Monitoring (100 Hz Strapdown)</h3>
+          </div>
+          <span id="imu-status-badge" class="mini-pill">--</span>
+        </div>
+        <div class="telemetry-grid">
+          <div class="stat"><span>Accel X (FLU)</span><strong id="imu-ax" class="mono">--</strong></div>
+          <div class="stat"><span>Gyro X (Roll Rate)</span><strong id="imu-gx" class="mono">--</strong></div>
+          <div class="stat"><span>Accel Y (FLU)</span><strong id="imu-ay" class="mono">--</strong></div>
+          <div class="stat"><span>Gyro Y (Pitch Rate)</span><strong id="imu-gy" class="mono">--</strong></div>
+          <div class="stat"><span>Accel Z (FLU)</span><strong id="imu-az" class="mono">--</strong></div>
+          <div class="stat"><span>Gyro Z (Yaw Rate)</span><strong id="imu-gz" class="mono">--</strong></div>
+          <div class="stat"><span>Attitude (Roll / Pitch)</span><strong id="imu-rp" class="mono">--</strong></div>
+          <div class="stat"><span>Attitude Source / Yaw</span><strong id="imu-yaw" class="mono">--</strong></div>
+        </div>
+        <p class="muted panel-foot" id="imu-rate-note">Nominal: 100.0 Hz · Measured Wall Rate: --</p>
+      </article>
 
-      <div class="card">
-        <h3>Architecture &amp; Local 3D Webots Execution</h3>
+      <!-- Panel 5: VIO Monitoring -->
+      <article class="card panel-vio">
+        <div class="card-header">
+          <div>
+            <span class="panel-tag">PANEL 5 · STATE ESTIMATOR</span>
+            <h3>VIO Monitoring (15-State ES-EKF)</h3>
+          </div>
+          <span id="vio-status-badge" class="mini-pill">--</span>
+        </div>
+        <div id="vio-disabled-banner" class="info-banner hidden">
+          VIO DISABLED (Phase 2 Camera-Only VO Baseline) — Displaying Camera-Only VO horizontal estimate; 15-state ES-EKF is active in Phase 3 runs.
+        </div>
+        <div class="telemetry-grid">
+          <div class="stat"><span>Est. Position X / Y</span><strong id="vio-xy" class="mono">--</strong></div>
+          <div class="stat"><span>Est. Altitude Z</span><strong id="vio-z" class="mono">--</strong></div>
+          <div class="stat"><span>Velocity (vx, vy)</span><strong id="vio-vxy" class="mono">--</strong></div>
+          <div class="stat"><span>Vert. Vel vz / Yaw</span><strong id="vio-vz-yaw" class="mono">--</strong></div>
+          <div class="stat"><span>Uncertainty σX / σY</span><strong id="vio-sxy" class="mono">--</strong></div>
+          <div class="stat"><span>Radial σXY / σZ / σYaw</span><strong id="vio-sig" class="mono">--</strong></div>
+          <div class="stat"><span>VIO / VO Pos Error</span><strong id="vio-err" class="mono">--</strong></div>
+          <div class="stat"><span>IMU-Only Drift Error</span><strong id="imu-err" class="mono">--</strong></div>
+        </div>
+        <p class="muted panel-foot" id="vio-mode-note">Estimator Mode: -- · Confidence: --</p>
+      </article>
+
+      <!-- Panel 8: Performance Metrics & Synchronization Status -->
+      <article class="card panel-metrics">
+        <div class="card-header">
+          <div>
+            <span class="panel-tag">PANEL 8 · VERIFIED BENCHMARK &amp; SYNC</span>
+            <h3>Performance Metrics &amp; Sync Status</h3>
+          </div>
+          <span class="mini-pill">0.01s Grid</span>
+        </div>
+        <div id="metrics-list" class="metrics-list"></div>
+      </article>
+    </section>
+
+    <!-- Bottom Grid: Panel 9 (Run Comparison + Webots Reference) & Panel 6 Official Eval Plot -->
+    <section class="grid-secondary">
+      <!-- Panel 9: Run Comparison & Architecture Reference -->
+      <article class="card panel-run-compare">
+        <div class="card-header">
+          <div>
+            <span class="panel-tag">PANEL 9 · SCENARIO MATRIX &amp; EXECUTION GUIDE</span>
+            <h3>Recorded Run Comparison &amp; Architecture</h3>
+          </div>
+          <span class="muted">Click a row to load scenario</span>
+        </div>
+
+        <div class="table-wrap">
+          <table class="compare-table" id="run-compare-table">
+            <thead>
+              <tr>
+                <th>Scenario</th>
+                <th>Phase</th>
+                <th>Dur.</th>
+                <th>VIO / VO RMSE</th>
+                <th>Sim(2) (Scale)</th>
+                <th>VO / IMU RMSE</th>
+                <th>Blackout / Rec.</th>
+                <th>Cam FPS / ms</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="run-compare-body"></tbody>
+          </table>
+        </div>
+
         <div class="arch-list">
           <div class="arch-item">
-            <strong>Phase 1 — Webots R2025a Battlefield &amp; Virtual Sensors</strong>
-            <p>100m × 100m ENU terrain, custom GPS-free <code>TrishulDrone.proto</code>, 33.33 Hz downward camera (<code>/camera/image_raw</code>), 100 Hz noisy IMU (<code>/imu/data</code>), and isolated Supervisor Ground Truth (<code>ground_truth.csv</code>).</p>
-          </div>
-          <div class="arch-item">
-            <strong>Phase 2 — Camera-Only Visual Odometry</strong>
-            <p>Shi-Tomasi corners + Pyramidal Lucas-Kanade optical flow (forward-backward gated) + RANSAC planar homography decomposition scaled by nominal hover altitude.</p>
-          </div>
-          <div class="arch-item">
-            <strong>Phase 3 — 15-State ES-EKF VIO + A2 Smoke Screen Blackout</strong>
-            <p>Timestamp-synchronized 100 Hz IMU strapdown propagation, gravity-tilt updates, Mahalanobis-gated visual velocity/yaw updates, and a software-only 3.00s camera blackout gate with <code>0.030s</code> (2-frame) recovery.</p>
-          </div>
-          <div class="arch-item">
-            <strong>Why Webots 3D Runs Locally</strong>
-            <p>Webots physics, 3D OpenGL rendering, and OpenCV GUI windows require a desktop host and cannot run inside Vercel serverless containers. Run locally:</p>
+            <strong>Recorded Replay vs Local Live Webots Simulation</strong>
+            <p>
+              This Vercel dashboard replays verified CSV/JSON telemetry logs from <code>logs/</code>. Live 3D Webots physics, OpenGL rendering, and real-time <code>320×240</code> OpenCV camera processing require a local desktop Webots R2025a host:
+            </p>
             <pre><code>.\.venv\Scripts\python.exe main.py --config config/phase3.yaml --launch
 .\.venv\Scripts\python.exe main.py --config config/phase3.yaml --evaluate-phase3
 .\.venv\Scripts\pytest.exe -v tests</code></pre>
           </div>
         </div>
-      </div>
+      </article>
+
+      <!-- Panel 6 (Official Offline Plot) -->
+      <article class="card panel-eval-plot">
+        <div class="card-header">
+          <div>
+            <span class="panel-tag">PANEL 6B · OFFLINE EVALUATION REPORT</span>
+            <h3>Official Matplotlib Evaluation Plot</h3>
+          </div>
+          <span id="eval-plot-path" class="muted mono">--</span>
+        </div>
+        <p class="muted">Generated offline from raw Webots run logs by <code>main.py --evaluate-phase3</code> / <code>--evaluate</code>.</p>
+        <img id="eval-plot" class="plot-img" alt="Official Offline Evaluation Comparison Plot" />
+        <div id="eval-plot-fallback" class="plot-fallback hidden"></div>
+      </article>
     </section>
   </main>
 
   <footer class="footer">
-    <span>Project Trishul · Problem Statement GITACVPS001 · Phases 1–3 Complete</span>
-    <a href="https://github.com/pritish-321/Project-Trishul" target="_blank" rel="noreferrer">GitHub Repository</a>
+    <span>Project Trishul · Problem Statement GITACVPS001 · Recorded Webots Telemetry Replay</span>
+    <a href="https://github.com/pritish-321/project-trishul-" target="_blank" rel="noreferrer">GitHub Repository</a>
   </footer>
 
-  <script src="app.js"></script>
+  <script src="./app.js"></script>
 </body>
 </html>
