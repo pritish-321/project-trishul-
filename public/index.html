@@ -17,10 +17,10 @@
       </p>
     </div>
     <div class="badge-group">
-      <span class="badge replay">RECORDED WEBOTS REPLAY</span>
+      <span id="global-source-badge" class="badge replay">RECORDED WEBOTS REPLAY</span>
       <span class="badge info">15-State ES-EKF VIO</span>
-      <span class="badge ok">24/24 Pytest Verified</span>
-      <span class="badge warn">Live 3D Sim Requires Local Webots</span>
+      <span class="badge ok">27/27 Pytest Verified</span>
+      <span class="badge warn" id="global-mode-note">Replay Mode Active · Connect Local Webots for Live</span>
     </div>
   </header>
 
@@ -30,7 +30,11 @@
       <div class="overview-top">
         <div class="overview-meta">
           <div class="overview-badges">
-            <span class="source-pill">SOURCE: SAVED LOGS (REPLAY)</span>
+            <div class="mode-switch" role="group" aria-label="Dashboard Operating Mode">
+              <button id="btn-mode-replay" class="mode-switch-btn active" type="button">RECORDED REPLAY MODE</button>
+              <button id="btn-mode-live" class="mode-switch-btn" type="button">LIVE MODE (WEBOTS)</button>
+            </div>
+            <span id="source-pill" class="source-pill">SOURCE: SAVED LOGS (REPLAY)</span>
             <span id="phase-badge" class="phase-pill">PHASE --</span>
             <span id="playback-status" class="status-pill paused">PAUSED</span>
           </div>
@@ -46,27 +50,52 @@
         </div>
       </div>
 
+      <div id="live-connect-bar" class="live-connect-bar hidden">
+        <div class="live-conn-fields">
+          <span id="live-conn-pill" class="conn-pill disconnected">DISCONNECTED</span>
+          <label class="conn-label" for="ws-url-input">
+            Bridge WS
+            <input id="ws-url-input" type="text" value="ws://127.0.0.1:8765" spellcheck="false" />
+          </label>
+          <label class="conn-label" for="ws-token-input">
+            Token
+            <input id="ws-token-input" type="password" placeholder="Optional" />
+          </label>
+          <button id="btn-ws-connect" class="btn primary" type="button">Connect</button>
+          <button id="btn-ws-clear" class="btn" type="button">Clear Buffer</button>
+          <label class="conn-check">
+            <input id="chk-auto-reconnect" type="checkbox" checked />
+            Auto-Reconnect
+          </label>
+        </div>
+        <div class="live-conn-meta mono" id="live-conn-meta">
+          Packets: 0 · Camera JPEG: 0 (0.0 FPS) · Bridge waiting
+        </div>
+      </div>
+
       <div id="load-error" class="load-error hidden" role="alert"></div>
 
       <div class="controls-bar">
         <div class="tabs" id="run-tabs" role="tablist" aria-label="Recorded Scenarios"></div>
         <div class="playback-controls">
-          <button id="btn-play" class="btn primary" type="button">Play</button>
-          <button id="btn-reset" class="btn" type="button">Reset</button>
+          <span id="replay-only-controls" class="replay-only-controls">
+            <button id="btn-play" class="btn primary" type="button">Play</button>
+            <button id="btn-reset" class="btn" type="button">Reset</button>
+            <label class="speed-label" for="speed-select">
+              Speed
+              <select id="speed-select">
+                <option value="0.5">0.5x</option>
+                <option value="1" selected>1x</option>
+                <option value="2">2x</option>
+                <option value="5">5x</option>
+              </select>
+            </label>
+            <div class="scrubber-wrap">
+              <input type="range" id="scrubber" min="0" max="0" value="0" aria-label="Simulation Timeline Scrubber" />
+            </div>
+          </span>
           <button id="btn-view" class="btn accent-outline" type="button">View: 3D Tactical</button>
           <button id="btn-follow" class="btn" type="button">Camera: Free Orbit</button>
-          <label class="speed-label" for="speed-select">
-            Speed
-            <select id="speed-select">
-              <option value="0.5">0.5x</option>
-              <option value="1" selected>1x</option>
-              <option value="2">2x</option>
-              <option value="5">5x</option>
-            </select>
-          </label>
-          <div class="scrubber-wrap">
-            <input type="range" id="scrubber" min="0" max="0" value="0" aria-label="Simulation Timeline Scrubber" />
-          </div>
         </div>
       </div>
     </section>
@@ -143,6 +172,17 @@
               <h3>Virtual Downward Camera Status</h3>
             </div>
             <span id="cam-feed-badge" class="cam-badge">NO FRAME</span>
+          </div>
+
+          <div id="live-cam-wrap" class="live-cam-wrap hidden">
+            <div class="live-cam-toolbar">
+              <span class="mono muted" id="live-cam-stream-info">Waiting for Webots /camera/image_raw JPEG...</span>
+              <label class="conn-check">
+                <input id="chk-cam-overlay" type="checkbox" checked />
+                VO/VIO Feature Overlay
+              </label>
+            </div>
+            <canvas id="live-cam-canvas" width="320" height="240"></canvas>
           </div>
 
           <div id="cam-notice" class="cam-notice">
@@ -299,7 +339,7 @@
             <p>
               This Vercel dashboard replays verified CSV/JSON telemetry logs from <code>logs/</code>. Live 3D Webots physics, OpenGL rendering, and real-time <code>320×240</code> OpenCV camera processing require a local desktop Webots R2025a host:
             </p>
-            <pre><code>.\.venv\Scripts\python.exe main.py --config config/phase3.yaml --launch
+            <pre><code>.\.venv\Scripts\python.exe main.py --config config/phase3.yaml --launch --live-bridge
 .\.venv\Scripts\python.exe main.py --config config/phase3.yaml --evaluate-phase3
 .\.venv\Scripts\pytest.exe -v tests</code></pre>
           </div>

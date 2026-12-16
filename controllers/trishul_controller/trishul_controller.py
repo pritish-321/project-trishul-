@@ -24,7 +24,8 @@ if str(SRC_DIR) not in sys.path:
 
 from controller import Supervisor  # noqa: E402
 
-from trishul.config import load_config  # noqa: E402
+from trishul.config import LiveBridgeConfig, TrishulConfig, load_config  # noqa: E402
+from trishul.live_bridge import LiveTelemetryBridge  # noqa: E402
 from trishul.drone import (  # noqa: E402
     AutopilotTrajectory,
     DroneFlightController,
@@ -168,6 +169,28 @@ def main() -> None:
     )
     ui = DiagnosticUI(cfg.diagnostics)
 
+    live_bridge: LiveTelemetryBridge | None = None
+    bridge_enabled = cfg.live_bridge.enabled or (os.environ.get("TRISHUL_LIVE_BRIDGE", "0") == "1")
+    if bridge_enabled:
+        bcfg = cfg.live_bridge
+        port_env = os.environ.get("TRISHUL_LIVE_BRIDGE_PORT")
+        tok_env = os.environ.get("TRISHUL_LIVE_BRIDGE_TOKEN")
+        bridge_cfg = LiveBridgeConfig(
+            enabled=True,
+            host=bcfg.host,
+            port=int(port_env) if port_env else bcfg.port,
+            telemetry_hz=bcfg.telemetry_hz,
+            camera_hz=bcfg.camera_hz,
+            jpeg_quality=bcfg.jpeg_quality,
+            include_ground_truth=bcfg.include_ground_truth,
+            auth_token=tok_env if tok_env is not None else bcfg.auth_token,
+            allowed_origins=bcfg.allowed_origins,
+        )
+        bridge_root_cfg = TrishulConfig(**{**cfg.__dict__, "live_bridge": bridge_cfg})
+        live_bridge = LiveTelemetryBridge(bridge_root_cfg, project_root=PROJECT_ROOT)
+        live_bridge.start()
+        print(f"[TrishulController] Live telemetry bridge listening at {live_bridge.url}")
+
     autopilot_active = cfg.autopilot.enabled_on_start or (
         os.environ.get("TRISHUL_FORCE_AUTOPILOT", "0") == "1"
     )
@@ -255,14 +278,37 @@ def main() -> None:
             gt_snap = gt_recorder.record(sim_time_s, f"{sim_state}:{mode_label}")
             gt_path_xy.append((gt_snap.position_xyz[0], gt_snap.position_xyz[1]))
 
+            sim_fps = 0.0
+            if len(step_wall_times) >= 2:
+                span = step_wall_times[-1] - step_wall_times[0]
+                if span > 1e-9:
+                    sim_fps = (len(step_wall_times) - 1) / span
+
+            cam_stats_now = cam_monitor.stats()
+            imu_stats_now = imu_monitor.stats()
+
+            if live_bridge is not None:
+                live_bridge.publish_step(
+                    sim_time_s=sim_time_s,
+                    mode_label=mode_label,
+                    sim_state=sim_state,
+                    movement_status=flight.movement_status,
+                    autopilot_status=ap_status,
+                    sim_fps=sim_fps,
+                    camera_frame=camera.latest_frame,
+                    camera_stats=cam_stats_now,
+                    imu_sample=imu.latest_sample,
+                    imu_stats=imu_stats_now,
+                    vo_estimate=vo_estimator.latest if vo_estimator is not None else None,
+                    vio_estimate=vio_estimator.latest if vio_estimator is not None else None,
+                    sync_stats=vio_estimator.sync_stats if vio_estimator is not None else None,
+                    blackout_events=vio_estimator.blackout_events if vio_estimator is not None else None,
+                    ground_truth=gt_snap,
+                )
+
             # Refresh diagnostic UI at configured display rate
             if ui.enabled and (now_wall - last_ui_wall_s) >= ui_period_s:
                 last_ui_wall_s = now_wall
-                sim_fps = 0.0
-                if len(step_wall_times) >= 2:
-                    span = step_wall_times[-1] - step_wall_times[0]
-                    if span > 1e-9:
-                        sim_fps = (len(step_wall_times) - 1) / span
                 ui.render(
                     sim_time_s=sim_time_s,
                     mode=mode_label,
@@ -271,9 +317,9 @@ def main() -> None:
                     sim_status=sim_state,
                     sim_fps=sim_fps,
                     camera_frame=camera.latest_frame,
-                    camera_stats=cam_monitor.stats(),
+                    camera_stats=cam_stats_now,
                     imu_sample=imu.latest_sample,
-                    imu_stats=imu_monitor.stats(),
+                    imu_stats=imu_stats_now,
                     ground_truth=gt_snap,
                     vo_estimate=vo_estimator.latest if vo_estimator is not None else None,
                     vo_trajectory_xy=vo_estimator.trajectory_xy if vo_estimator is not None else None,
@@ -320,6 +366,8 @@ def main() -> None:
             cfg,
             extra=extra_meta,
         )
+        if live_bridge is not None:
+            live_bridge.stop()
         if imu_logger is not None:
             imu_logger.close()
         if vo_estimator is not None:

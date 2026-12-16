@@ -1,6 +1,8 @@
 "use strict";
 
+let dashboardMode = "replay"; // "replay" | "live"
 let runs = [];
+let replayWorldData = { size_x_m: 100, size_y_m: 100, buildings: [], landmarks: [], home_beacons: [] };
 let worldData = { size_x_m: 100, size_y_m: 100, buildings: [], landmarks: [], home_beacons: [] };
 let cameraFramesRecorded = false;
 let activeRun = null;
@@ -17,6 +19,28 @@ let orbitPitch = 0.62;
 let zoomScale = 1.05;
 let dragState = null;
 
+const MAX_LIVE_FRAMES = 600;
+const liveState = {
+  socket: null,
+  status: "disconnected", // "disconnected" | "connecting" | "connected" | "stale"
+  manualClose: false,
+  reconnectTimer: null,
+  staleTimer: null,
+  lastPacketWallMs: 0,
+  lastSimT: null,
+  packetsRecv: 0,
+  camJpgRecv: 0,
+  camRateTimes: [],
+  camFpsMeasured: 0,
+  hello: null,
+  frames: [],
+  latestTelemetry: null,
+  latestBitmap: null,
+  latestOverlay: null,
+  latestCamSeq: 0,
+  runView: null,
+};
+
 const trajCanvas = document.getElementById("traj-canvas");
 const trajCtx = trajCanvas.getContext("2d");
 const errCanvas = document.getElementById("error-canvas");
@@ -25,6 +49,8 @@ const traj2dCanvas = document.getElementById("traj2d-canvas");
 const traj2dCtx = traj2dCanvas.getContext("2d");
 const featCanvas = document.getElementById("feat-canvas");
 const featCtx = featCanvas.getContext("2d");
+const liveCamCanvas = document.getElementById("live-cam-canvas");
+const liveCamCtx = liveCamCanvas ? liveCamCanvas.getContext("2d") : null;
 
 const scrubber = document.getElementById("scrubber");
 const btnPlay = document.getElementById("btn-play");
@@ -34,6 +60,15 @@ const btnFollow = document.getElementById("btn-follow");
 const speedSelect = document.getElementById("speed-select");
 const evalPlotImg = document.getElementById("eval-plot");
 const evalPlotFallback = document.getElementById("eval-plot-fallback");
+
+const btnModeReplay = document.getElementById("btn-mode-replay");
+const btnModeLive = document.getElementById("btn-mode-live");
+const btnWsConnect = document.getElementById("btn-ws-connect");
+const btnWsClear = document.getElementById("btn-ws-clear");
+const wsUrlInput = document.getElementById("ws-url-input");
+const wsTokenInput = document.getElementById("ws-token-input");
+const chkAutoReconnect = document.getElementById("chk-auto-reconnect");
+const chkCamOverlay = document.getElementById("chk-cam-overlay");
 
 function fmt(val, decimals = 2, suffix = "") {
   return Number.isFinite(val) ? `${val.toFixed(decimals)}${suffix}` : "N/A";
@@ -106,6 +141,17 @@ evalPlotImg.addEventListener("error", () => {
 });
 
 async function init() {
+  const params = new URLSearchParams(window.location.search);
+  const wsParam = params.get("ws");
+  const tokenParam = params.get("token");
+  const modeParam = params.get("mode");
+  if (wsParam && /^wss?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/.*)?$/i.test(wsParam)) {
+    wsUrlInput.value = wsParam;
+  }
+  if (tokenParam) {
+    wsTokenInput.value = tokenParam;
+  }
+
   try {
     const resp = await fetch("./data/runs.json", {
       credentials: "same-origin",
@@ -136,13 +182,14 @@ async function init() {
     runs = data.runs;
     cameraFramesRecorded = data.camera_frames_recorded === true;
     if (data.world && typeof data.world === "object") {
-      worldData = {
+      replayWorldData = {
         size_x_m: Number.isFinite(data.world.size_x_m) ? data.world.size_x_m : 100,
         size_y_m: Number.isFinite(data.world.size_y_m) ? data.world.size_y_m : 100,
         buildings: Array.isArray(data.world.buildings) ? data.world.buildings : [],
         landmarks: Array.isArray(data.world.landmarks) ? data.world.landmarks : [],
         home_beacons: Array.isArray(data.world.home_beacons) ? data.world.home_beacons : [],
       };
+      worldData = replayWorldData;
     }
 
     document.getElementById("world-dims").textContent = `${worldData.size_x_m}m × ${worldData.size_y_m}m ENU · trishul_battlefield.wbt`;
@@ -159,7 +206,7 @@ async function init() {
     });
 
     renderComparisonTable();
-    selectRun(0);
+    selectRun(0, modeParam === "live");
   } catch (err) {
     const fileHint =
       window.location.protocol === "file:"
@@ -167,13 +214,21 @@ async function init() {
         : "";
     showLoadError(`Failed to load telemetry: ${err.message || err}.${fileHint}`);
   }
+
+  if (modeParam === "live") {
+    setDashboardMode("live");
+  }
 }
 
-function selectRun(index) {
+function selectRun(index, deferReplayStart = false) {
   if (!runs[index]) return;
+  if (dashboardMode !== "replay") {
+    setDashboardMode("replay", false);
+  }
   stopPlayback();
   activeRunIndex = index;
   activeRun = runs[index];
+  worldData = replayWorldData;
   frameIdx = 0;
   simClockS = activeRun.frames && activeRun.frames.length ? activeRun.frames[0].t : 0;
   lastWallMs = null;
@@ -206,7 +261,9 @@ function selectRun(index) {
   renderMetrics(activeRun);
   renderComparisonTable();
   renderFrame();
-  startPlayback();
+  if (!deferReplayStart) {
+    startPlayback();
+  }
 }
 
 function updateCameraNotice(run) {
@@ -564,9 +621,550 @@ function renderFrame() {
     drawBattlefield2D(trajCanvas, trajCtx, visible, frames, cur, true);
   }
 
-  drawErrorChart(frames, frameIdx);
+  drawErrorChart(frames, frameIdx, activeRun.phase);
   drawFeaturesChart(frames, frameIdx);
   drawBattlefield2D(traj2dCanvas, traj2dCtx, visible, frames, cur, false);
+}
+
+// ======================= LIVE TELEMETRY BRIDGE MODE =======================
+
+function setDashboardMode(mode, autoConnect = true) {
+  dashboardMode = mode === "live" ? "live" : "replay";
+  const isLive = dashboardMode === "live";
+
+  btnModeReplay.classList.toggle("active", !isLive);
+  btnModeLive.classList.toggle("active", isLive);
+  btnModeLive.classList.toggle("live-active", isLive);
+
+  document.getElementById("live-connect-bar").classList.toggle("hidden", !isLive);
+  document.getElementById("replay-only-controls").classList.toggle("hidden", isLive);
+  document.getElementById("live-cam-wrap").classList.toggle("hidden", !isLive);
+  document.getElementById("cam-notice").classList.toggle("hidden", isLive);
+
+  const globalBadge = document.getElementById("global-source-badge");
+  const sourcePill = document.getElementById("source-pill");
+  const globalNote = document.getElementById("global-mode-note");
+
+  if (isLive) {
+    stopPlayback();
+    clearLoadError();
+    globalBadge.textContent = "LIVE WEBOTS TELEMETRY";
+    globalBadge.className = "badge live";
+    sourcePill.textContent = "SOURCE: LIVE LOCAL BRIDGE";
+    globalNote.textContent = "Live Local Webots Connection Mode";
+
+    const statusPill = document.getElementById("playback-status");
+    statusPill.textContent = "LIVE STREAM";
+    statusPill.className = "status-pill playing";
+
+    document.getElementById("run-title").textContent = liveState.hello
+      ? `Live Webots Simulation — ${liveState.hello.config?.trajectory_type || "custom"}`
+      : "Live Webots Telemetry (Awaiting Connection)";
+    document.getElementById("run-subtitle").textContent =
+      "Real-time Webots R2025a sensor, camera, and ES-EKF VIO stream over local WebSocket bridge.";
+    document.getElementById("phase-badge").textContent =
+      liveState.hello?.config?.vio_enabled === false ? "LIVE · PHASE 2 VO" : "LIVE · PHASE 3 VIO";
+
+    if (liveState.frames.length) {
+      renderLiveState();
+    } else {
+      resetLiveDisplays();
+    }
+    if (autoConnect && liveState.status === "disconnected") {
+      connectLive();
+    }
+  } else {
+    dashboardMode = "replay";
+    disconnectLive(true);
+    globalBadge.textContent = "RECORDED WEBOTS REPLAY";
+    globalBadge.className = "badge replay";
+    sourcePill.textContent = "SOURCE: SAVED LOGS (REPLAY)";
+    globalNote.textContent = "Replay Mode Active · Connect Local Webots for Live";
+
+    if (activeRun) {
+      worldData = replayWorldData;
+      document.getElementById("world-dims").textContent = `${worldData.size_x_m}m × ${worldData.size_y_m}m ENU · trishul_battlefield.wbt`;
+      document.getElementById("run-title").textContent = activeRun.title || activeRun.id;
+      document.getElementById("run-subtitle").textContent = activeRun.subtitle || activeRun.source_dir || "";
+      document.getElementById("phase-badge").textContent = activeRun.phase === 3 ? "PHASE 3 · ES-EKF VIO" : "PHASE 2 · VO BASELINE";
+      const sp = document.getElementById("playback-status");
+      if (sp) {
+        sp.textContent = "PAUSED";
+        sp.className = "status-pill paused";
+      }
+      updateCameraNotice(activeRun);
+      renderMetrics(activeRun);
+      renderFrame();
+      if (autoConnect) startPlayback();
+    }
+  }
+}
+
+function updateLiveConnectionUI(status, detailText = "") {
+  liveState.status = status;
+  const pill = document.getElementById("live-conn-pill");
+  const btnConn = document.getElementById("btn-ws-connect");
+  const statusPill = document.getElementById("playback-status");
+  if (!pill || !btnConn) return;
+
+  if (status === "connected") {
+    pill.textContent = "CONNECTED (LIVE)";
+    pill.className = "conn-pill connected";
+    btnConn.textContent = "Disconnect";
+    if (dashboardMode === "live") {
+      statusPill.textContent = "LIVE STREAM";
+      statusPill.className = "status-pill playing";
+    }
+  } else if (status === "connecting") {
+    pill.textContent = "CONNECTING...";
+    pill.className = "conn-pill connecting";
+    btnConn.textContent = "Cancel";
+    if (dashboardMode === "live") {
+      statusPill.textContent = "CONNECTING";
+      statusPill.className = "status-pill paused";
+    }
+  } else if (status === "stale") {
+    pill.textContent = "STALE (>1.5s NO DATA)";
+    pill.className = "conn-pill stale";
+    btnConn.textContent = "Disconnect";
+    if (dashboardMode === "live") {
+      statusPill.textContent = "STALE";
+      statusPill.className = "status-pill paused";
+    }
+  } else {
+    pill.textContent = "DISCONNECTED";
+    pill.className = "conn-pill disconnected";
+    btnConn.textContent = "Connect";
+    if (dashboardMode === "live") {
+      statusPill.textContent = "DISCONNECTED";
+      statusPill.className = "status-pill error";
+      const mp = document.getElementById("mode-pill");
+      mp.textContent = "BRIDGE DISCONNECTED";
+      mp.className = "mode-pill blackout";
+    }
+  }
+
+  const meta = document.getElementById("live-conn-meta");
+  if (meta) {
+    const suffix = detailText ? ` · ${detailText}` : "";
+    meta.textContent = `Packets: ${liveState.packetsRecv} · Camera JPEG: ${liveState.camJpgRecv} (${liveState.camFpsMeasured.toFixed(1)} FPS)${suffix}`;
+  }
+}
+
+function resetLiveDisplays() {
+  document.getElementById("time-readout").textContent = "0.00s (LIVE)";
+  const mp = document.getElementById("mode-pill");
+  mp.textContent = liveState.status === "connected" ? "AWAITING TELEMETRY" : "BRIDGE DISCONNECTED";
+  mp.className = liveState.status === "connected" ? "mode-pill" : "mode-pill blackout";
+  document.getElementById("blackout-banner").classList.add("hidden");
+  document.getElementById("cam-blackout-box").classList.add("hidden");
+  document.getElementById("live-cam-stream-info").textContent = "Waiting for Webots /camera/image_raw JPEG...";
+  drawLiveCameraPlaceholder("DISCONNECTED / WAITING FOR WEBOTS");
+  trajCtx.clearRect(0, 0, trajCanvas.width, trajCanvas.height);
+  errCtx.clearRect(0, 0, errCanvas.width, errCanvas.height);
+  traj2dCtx.clearRect(0, 0, traj2dCanvas.width, traj2dCanvas.height);
+  featCtx.clearRect(0, 0, featCanvas.width, featCanvas.height);
+}
+
+function drawLiveCameraPlaceholder(label, isBlackout = false, elapsedS = 0, remainingS = 0) {
+  if (!liveCamCtx) return;
+  const w = liveCamCanvas.width;
+  const h = liveCamCanvas.height;
+  liveCamCtx.clearRect(0, 0, w, h);
+  liveCamCtx.fillStyle = isBlackout ? "#160b0e" : "#070b11";
+  liveCamCtx.fillRect(0, 0, w, h);
+  liveCamCtx.strokeStyle = isBlackout ? "#ef4444" : "#243247";
+  liveCamCtx.lineWidth = isBlackout ? 3 : 1;
+  liveCamCtx.strokeRect(2, 2, w - 4, h - 4);
+  liveCamCtx.textAlign = "center";
+  liveCamCtx.fillStyle = isBlackout ? "#fca5a5" : "#93a4bd";
+  liveCamCtx.font = "bold 14px monospace";
+  liveCamCtx.fillText(label, w * 0.5, h * 0.45);
+  if (isBlackout) {
+    liveCamCtx.font = "12px monospace";
+    liveCamCtx.fillStyle = "#fecaca";
+    liveCamCtx.fillText(`IMU-ONLY PROPAGATION | Elapsed ${elapsedS.toFixed(2)}s · Rem ${remainingS.toFixed(2)}s`, w * 0.5, h * 0.58);
+  }
+  liveCamCtx.textAlign = "left";
+}
+
+function drawLiveCameraFrame() {
+  if (!liveCamCtx || dashboardMode !== "live") return;
+  const latest = liveState.latestTelemetry;
+  if (latest && latest.blackout && latest.blackout.active) {
+    drawLiveCameraPlaceholder(
+      "A2 CAMERA BLACKOUT — FRAMES SUPPRESSED",
+      true,
+      latest.blackout.elapsed_s || 0,
+      latest.blackout.remaining_s || 0
+    );
+    return;
+  }
+  if (!liveState.latestBitmap) {
+    drawLiveCameraPlaceholder("AWAITING LIVE /camera/image_raw JPEG...");
+    return;
+  }
+  const w = liveCamCanvas.width;
+  const h = liveCamCanvas.height;
+  liveCamCtx.clearRect(0, 0, w, h);
+  liveCamCtx.drawImage(liveState.latestBitmap, 0, 0, w, h);
+
+  if (chkCamOverlay && chkCamOverlay.checked && liveState.latestOverlay && Array.isArray(liveState.latestOverlay.pts)) {
+    const ov = liveState.latestOverlay;
+    const sx = w / Math.max(ov.width || 320, 1);
+    const sy = h / Math.max(ov.height || 240, 1);
+    const pts = ov.pts;
+    for (let i = 0; i + 2 < pts.length; i += 3) {
+      const px = pts[i] * sx;
+      const py = pts[i + 1] * sy;
+      const isInlier = pts[i + 2] === 1;
+      liveCamCtx.fillStyle = isInlier ? "#22c55e" : "#f97316";
+      liveCamCtx.beginPath();
+      liveCamCtx.arc(px, py, isInlier ? 2.4 : 1.6, 0, Math.PI * 2);
+      liveCamCtx.fill();
+    }
+  }
+}
+
+function connectLive() {
+  if (liveState.reconnectTimer) {
+    clearTimeout(liveState.reconnectTimer);
+    liveState.reconnectTimer = null;
+  }
+  if (liveState.socket) {
+    disconnectLive(true);
+  }
+
+  let urlStr = (wsUrlInput.value || "ws://127.0.0.1:8765").trim();
+  const tok = (wsTokenInput.value || "").trim();
+  try {
+    const parsed = new URL(urlStr);
+    if (tok) parsed.searchParams.set("token", tok);
+    urlStr = parsed.toString();
+  } catch (e) {
+    updateLiveConnectionUI("disconnected", `Invalid WebSocket URL: ${urlStr}`);
+    return;
+  }
+
+  liveState.manualClose = false;
+  updateLiveConnectionUI("connecting", `Dialing ${wsUrlInput.value.trim()}`);
+
+  const ws = new WebSocket(urlStr);
+  ws.binaryType = "arraybuffer";
+  liveState.socket = ws;
+
+  ws.onopen = () => {
+    liveState.lastPacketWallMs = performance.now();
+    updateLiveConnectionUI("connected", "Connected to local bridge");
+    if (!liveState.staleTimer) {
+      liveState.staleTimer = setInterval(() => {
+        if (!liveState.socket || liveState.socket.readyState !== WebSocket.OPEN) return;
+        const ageMs = performance.now() - liveState.lastPacketWallMs;
+        if (ageMs > 1500 && liveState.status === "connected") {
+          updateLiveConnectionUI("stale", "No packets >1.5s (Webots paused or stopped)");
+        }
+      }, 400);
+    }
+  };
+
+  ws.onmessage = (event) => {
+    liveState.lastPacketWallMs = performance.now();
+    if (liveState.status !== "connected") {
+      updateLiveConnectionUI("connected", "Stream active");
+    }
+    if (event.data instanceof ArrayBuffer) {
+      handleLiveBinaryFrame(event.data);
+    } else if (typeof event.data === "string") {
+      handleLiveTextMessage(event.data);
+    }
+  };
+
+  ws.onerror = () => {
+    updateLiveConnectionUI("disconnected", "WebSocket error (check Webots --live-bridge & Origin)");
+  };
+
+  ws.onclose = (ev) => {
+    liveState.socket = null;
+    if (liveState.staleTimer) {
+      clearInterval(liveState.staleTimer);
+      liveState.staleTimer = null;
+    }
+    if (liveState.latestBitmap && typeof liveState.latestBitmap.close === "function") {
+      liveState.latestBitmap.close();
+      liveState.latestBitmap = null;
+    }
+    const reason = ev.reason ? ` (${ev.reason})` : "";
+    updateLiveConnectionUI("disconnected", `Closed code ${ev.code}${reason}`);
+    if (dashboardMode === "live") {
+      drawLiveCameraPlaceholder("BRIDGE DISCONNECTED");
+      const camBadge = document.getElementById("cam-feed-badge");
+      if (camBadge) {
+        camBadge.textContent = "DISCONNECTED";
+        camBadge.className = "cam-badge blackout";
+      }
+      const tCam = document.getElementById("t-cam");
+      if (tCam) tCam.textContent = "DISCONNECTED";
+    }
+    if (dashboardMode === "live" && !liveState.manualClose && chkAutoReconnect.checked) {
+      liveState.reconnectTimer = setTimeout(() => {
+        if (dashboardMode === "live" && !liveState.manualClose) connectLive();
+      }, 2000);
+    }
+  };
+}
+
+function disconnectLive(manual = true) {
+  liveState.manualClose = manual;
+  if (liveState.reconnectTimer) {
+    clearTimeout(liveState.reconnectTimer);
+    liveState.reconnectTimer = null;
+  }
+  if (liveState.staleTimer) {
+    clearInterval(liveState.staleTimer);
+    liveState.staleTimer = null;
+  }
+  if (liveState.socket) {
+    try {
+      liveState.socket.close(1000, "Client disconnect");
+    } catch (_err) {
+      // ignore
+    }
+    liveState.socket = null;
+  }
+  updateLiveConnectionUI("disconnected", manual ? "Disconnected by operator" : "Connection closed");
+}
+
+function handleLiveBinaryFrame(buf) {
+  if (!buf || buf.byteLength < 22) return;
+  const view = new DataView(buf);
+  // "TRCM" little-endian = 0x4D435254
+  if (view.getUint32(0, true) !== 0x4d435254) return;
+  const camSeq = view.getUint32(4, true);
+  const width = view.getUint16(8, true);
+  const height = view.getUint16(10, true);
+  const tSim = view.getFloat64(12, true);
+  const jpgBytes = buf.slice(20);
+  const blob = new Blob([jpgBytes], { type: "image/jpeg" });
+
+  liveState.camJpgRecv += 1;
+  liveState.latestCamSeq = camSeq;
+  const now = performance.now();
+  liveState.camRateTimes.push(now);
+  while (liveState.camRateTimes.length > 2 && now - liveState.camRateTimes[0] > 2000) {
+    liveState.camRateTimes.shift();
+  }
+  if (liveState.camRateTimes.length >= 2) {
+    const spanS = (liveState.camRateTimes[liveState.camRateTimes.length - 1] - liveState.camRateTimes[0]) / 1000;
+    liveState.camFpsMeasured = spanS > 0.05 ? (liveState.camRateTimes.length - 1) / spanS : 0;
+  }
+
+  const infoEl = document.getElementById("live-cam-stream-info");
+  if (infoEl) {
+    infoEl.textContent = `Seq #${camSeq} · ${width}×${height} JPEG (${(jpgBytes.byteLength / 1024).toFixed(1)} KB) @ ${liveState.camFpsMeasured.toFixed(1)} FPS · t=${fmt(tSim, 2, "s")}`;
+  }
+
+  createImageBitmap(blob)
+    .then((bmp) => {
+      if (liveState.latestBitmap && typeof liveState.latestBitmap.close === "function") {
+        liveState.latestBitmap.close();
+      }
+      liveState.latestBitmap = bmp;
+      drawLiveCameraFrame();
+    })
+    .catch(() => {});
+}
+
+function handleLiveTextMessage(rawText) {
+  let msg;
+  try {
+    msg = JSON.parse(rawText);
+  } catch (_err) {
+    return;
+  }
+  if (!msg || typeof msg !== "object") return;
+
+  if (msg.type === "hello") {
+    liveState.hello = msg;
+    if (msg.world && typeof msg.world === "object" && dashboardMode === "live") {
+      worldData = msg.world;
+      document.getElementById("world-dims").textContent = `${worldData.size_x_m}m × ${worldData.size_y_m}m ENU · LIVE trishul_battlefield.wbt`;
+    }
+    if (dashboardMode === "live") {
+      document.getElementById("run-title").textContent = `Live Webots Simulation — ${msg.config?.trajectory_type || "custom"}`;
+      document.getElementById("phase-badge").textContent =
+        msg.config?.vio_enabled === false ? "LIVE · PHASE 2 VO" : "LIVE · PHASE 3 VIO";
+    }
+    return;
+  }
+
+  if (msg.type === "heartbeat") {
+    updateLiveConnectionUI(
+      "connected",
+      msg.sim_active ? "Stream active" : "Webots paused / awaiting step"
+    );
+    return;
+  }
+
+  if (msg.type !== "telemetry" || !Number.isFinite(msg.t)) return;
+
+  liveState.packetsRecv += 1;
+  // Detect simulation reset (R key)
+  if (liveState.lastSimT !== null && msg.t + 0.5 < liveState.lastSimT) {
+    liveState.frames = [];
+  }
+  liveState.lastSimT = msg.t;
+  liveState.latestTelemetry = msg;
+  liveState.latestOverlay = msg.overlay || null;
+
+  const vio = msg.vio;
+  const vo = msg.vo;
+  const imu = msg.imu;
+  const gt = msg.evaluation_gt;
+  const blkActive = Boolean(msg.blackout && msg.blackout.active);
+  if (blkActive && liveState.latestBitmap) {
+    liveState.latestBitmap.close();
+    liveState.latestBitmap = null;
+  }
+
+  const normalized = {
+    t: msg.t,
+    gt: gt ? gt.pos_xyz : null,
+    gt_rpy: gt ? gt.rpy_deg : null,
+    vio: vio ? vio.pos_xyz : null,
+    vio_rel_z: vio ? vio.rel_z : null,
+    vio_vel: vio ? vio.vel_xyz : null,
+    vio_rpy: vio ? vio.rpy_deg : null,
+    vo: vo ? vo.xy : vio ? vio.vo_only_xy : null,
+    imu: vio ? vio.imu_only_xy : null,
+    yaw_deg: vio?.rpy_deg?.[2] ?? vo?.yaw_deg ?? gt?.rpy_deg?.[2] ?? 0,
+    std: vio ? vio.std : null,
+    sig: vio ? vio.sig_xy : null,
+    err_vio: gt ? gt.err_vio_xy : null,
+    err_vo: gt ? gt.err_vo_xy : null,
+    err_imu: gt ? gt.err_imu_xy : null,
+    blk: blkActive,
+    cam_avail: vio ? vio.cam_avail : !blkActive,
+    vis_upd: vio ? vio.vis_upd : Boolean(vo),
+    mode: vio ? vio.mode : vo ? `CAMERA-ONLY VO (${vo.status})` : `${msg.sim?.state || "LIVE"}`,
+    rec: vio ? vio.rec : "NORMAL",
+    feat: vio ? vio.feat : vo ? vo.feat : 0,
+    inl: vio ? vio.inl : vo ? vo.inl : 0,
+    conf: vio ? vio.conf : vo ? vo.conf : 0,
+    tstat: vio ? vio.tstat : vo ? vo.status : "INIT",
+    ms: vio ? vio.ms : vo ? vo.ms : null,
+    fps: vio ? vio.fps : vo ? vo.fps : null,
+    imu_raw: imu,
+  };
+
+  liveState.frames.push(normalized);
+  if (liveState.frames.length > MAX_LIVE_FRAMES) {
+    liveState.frames.shift();
+  }
+
+  const camStats = msg.camera?.stats || {};
+  const imuStats = msg.imu_stats || {};
+  liveState.runView = {
+    id: "live_webots",
+    phase: vio ? 3 : 2,
+    blackout: msg.blackout?.events || [],
+    streams: {
+      imu: { nominal_hz: liveState.hello?.config?.imu_nominal_hz ?? 100.0 },
+    },
+    runtime: {
+      camera_measured_wall_hz: camStats.measured_wall_hz,
+      imu_measured_wall_hz: imuStats.measured_wall_hz,
+    },
+    sync_stats: msg.sync || {},
+    metrics: {},
+    frames: liveState.frames,
+  };
+
+  updateLiveConnectionUI("connected", `${msg.sim?.state || "RUNNING"}:${msg.sim?.mode || "LIVE"}`);
+  if (dashboardMode === "live") {
+    renderLiveState();
+  }
+}
+
+function renderLivePerformanceMetrics(pkt) {
+  const list = document.getElementById("metrics-list");
+  if (!list) return;
+  const camStats = pkt.camera?.stats || {};
+  const imuStats = pkt.imu_stats || {};
+  const sync = pkt.sync || {};
+  const vio = pkt.vio;
+  const vo = pkt.vo;
+  const gt = pkt.evaluation_gt;
+
+  const rows = [
+    ["Sim Time / Autopilot", `${fmt(pkt.t, 2, "s")} · ${pkt.sim?.mode || "--"}`],
+    ["Webots Step FPS / State", `${fmt(pkt.sim?.sim_fps, 1, " Hz")} · ${pkt.sim?.state || "--"}`],
+    [
+      "Cam Rate (Sim / Wall / JPEG)",
+      `${fmt(camStats.measured_sim_hz, 1)} / ${fmt(camStats.measured_wall_hz, 1)} / ${liveState.camFpsMeasured.toFixed(1)} Hz`,
+    ],
+    ["IMU Rate (Sim / Wall)", `${fmt(imuStats.measured_sim_hz, 1)} / ${fmt(imuStats.measured_wall_hz, 1, " Hz")}`],
+    ["VIO / VO Latency", `${fmt(vio?.ms, 2, " ms")} / ${fmt(vo?.ms, 2, " ms")}`],
+    ["VIO / VO FPS", `${fmt(vio?.fps, 1)} / ${fmt(vo?.fps, 1, " FPS")}`],
+    [
+      "Dropped Cam / Delayed",
+      `${fmtInt(sync.dropped_camera_frames ?? camStats.dropped_seq_count)} / ${fmtInt(camStats.delayed_sample_count)}`,
+    ],
+    [
+      "Missing IMU / Sync Errors",
+      `${fmtInt(sync.missing_imu_gaps)} / ${fmtInt(sync.sync_errors)}`,
+    ],
+    [
+      "Live Error (VIO / VO / IMU)",
+      gt ? `${fmt(gt.err_vio_xy, 2)} / ${fmt(gt.err_vo_xy, 2)} / ${fmt(gt.err_imu_xy, 2, " m")}` : "GT Disabled",
+    ],
+  ];
+
+  list.innerHTML = rows
+    .map(([k, v]) => `<div class="metric-row"><span>${escHtml(k)}</span><strong>${escHtml(v)}</strong></div>`)
+    .join("");
+}
+
+function renderLiveState() {
+  const pkt = liveState.latestTelemetry;
+  const runView = liveState.runView;
+  if (!pkt || !runView || !runView.frames.length) return;
+
+  const frames = runView.frames;
+  const idx = frames.length - 1;
+  const cur = frames[idx];
+
+  document.getElementById("time-readout").textContent = `${fmt(cur.t, 2, "s")} (LIVE)`;
+  document.getElementById("run-subtitle").textContent =
+    `${pkt.sim?.state || "RUNNING"}:${pkt.sim?.mode || "--"} · ${pkt.sim?.movement || ""} · ${pkt.sim?.autopilot || ""}`;
+
+  const pill = document.getElementById("mode-pill");
+  const modeStr = cur.mode || "LIVE";
+  pill.textContent = modeStr;
+  pill.className = "mode-pill";
+  if (cur.blk) pill.classList.add("blackout");
+  else if (modeStr.includes("RECOVERY") || modeStr.includes("RESTORED")) pill.classList.add("recovery");
+  else if (modeStr.includes("IMU-ONLY")) pill.classList.add("imu-startup");
+
+  document.getElementById("blackout-banner").classList.toggle("hidden", !cur.blk);
+  document.getElementById("comp-summary").textContent = pkt.evaluation_gt
+    ? `LIVE t=${fmt(cur.t, 2, "s")} · VIO ${fmt(cur.err_vio, 2, "m")} · VO ${fmt(cur.err_vo, 2, "m")} · IMU ${fmt(cur.err_imu, 2, "m")}`
+    : `LIVE t=${fmt(cur.t, 2, "s")} · ${modeStr}`;
+
+  renderCameraPanel(cur);
+  renderBlackoutPanel(runView, cur);
+  renderImuPanel(runView, cur);
+  renderVioPanel(runView, cur);
+  renderLivePerformanceMetrics(pkt);
+  drawLiveCameraFrame();
+
+  if (viewMode === "3d") {
+    drawBattlefield3D(frames, frames, cur);
+  } else {
+    drawBattlefield2D(trajCanvas, trajCtx, frames, frames, cur, true);
+  }
+  drawErrorChart(frames, idx, runView.phase);
+  drawFeaturesChart(frames, idx);
+  drawBattlefield2D(traj2dCanvas, traj2dCtx, frames, frames, cur, false);
 }
 
 function drawBattlefield3D(visible, all, cur) {
@@ -1014,7 +1612,7 @@ function drawBattlefield2D(targetCanvas, targetCtx, visible, all, cur, showStruc
   }
 }
 
-function drawErrorChart(frames, idx) {
+function drawErrorChart(frames, idx, runPhase = 3) {
   const w = errCanvas.width;
   const h = errCanvas.height;
   errCtx.clearRect(0, 0, w, h);
@@ -1088,12 +1686,12 @@ function drawErrorChart(frames, idx) {
     errCtx.restore();
   };
 
-  if (activeRun.phase === 3) {
+  if (runPhase === 3) {
     plotSeries((f) => f.err_imu, "rgba(249, 115, 22, 0.78)", 1.6);
     plotSeries((f) => f.sig, "#38bdf8", 1.5);
   }
   plotSeries((f) => f.err_vo, "#06b6d4", 1.8, true);
-  if (activeRun.phase === 3) {
+  if (runPhase === 3) {
     plotSeries((f) => f.err_vio, "#22c55e", 2.2);
   }
 
@@ -1254,14 +1852,40 @@ btnView.onclick = () => {
   viewMode = viewMode === "3d" ? "2d" : "3d";
   btnView.textContent = viewMode === "3d" ? "View: 3D Tactical" : "View: 2D Top-Down";
   document.getElementById("canvas-hint").style.display = viewMode === "3d" ? "block" : "none";
-  renderFrame();
+  if (dashboardMode === "live") renderLiveState();
+  else renderFrame();
 };
 
 btnFollow.onclick = () => {
   followDrone = !followDrone;
   btnFollow.textContent = followDrone ? "Camera: Follow Drone" : "Camera: Free Orbit";
-  renderFrame();
+  if (dashboardMode === "live") renderLiveState();
+  else renderFrame();
 };
+
+btnModeReplay.onclick = () => setDashboardMode("replay");
+btnModeLive.onclick = () => setDashboardMode("live");
+
+btnWsConnect.onclick = () => {
+  if (liveState.socket && (liveState.socket.readyState === WebSocket.OPEN || liveState.socket.readyState === WebSocket.CONNECTING)) {
+    disconnectLive(true);
+  } else {
+    connectLive();
+  }
+};
+
+btnWsClear.onclick = () => {
+  liveState.frames = [];
+  liveState.lastSimT = null;
+  liveState.runView = null;
+  if (dashboardMode === "live") resetLiveDisplays();
+};
+
+if (chkCamOverlay) {
+  chkCamOverlay.onchange = () => {
+    if (dashboardMode === "live") drawLiveCameraFrame();
+  };
+}
 
 speedSelect.onchange = () => {
   if (activeRun && activeRun.frames && activeRun.frames[frameIdx]) {
@@ -1288,7 +1912,8 @@ window.addEventListener("mousemove", (e) => {
   if (!dragState) return;
   orbitYaw = dragState.yaw + (e.clientX - dragState.x) * 0.008;
   orbitPitch = Math.max(0.15, Math.min(1.4, dragState.pitch + (e.clientY - dragState.y) * 0.006));
-  renderFrame();
+  if (dashboardMode === "live") renderLiveState();
+  else renderFrame();
 });
 
 window.addEventListener("mouseup", () => {
@@ -1301,7 +1926,8 @@ trajCanvas.addEventListener(
     if (viewMode !== "3d") return;
     e.preventDefault();
     zoomScale = Math.max(0.55, Math.min(2.2, zoomScale * (e.deltaY < 0 ? 1.08 : 0.92)));
-    renderFrame();
+    if (dashboardMode === "live") renderLiveState();
+    else renderFrame();
   },
   { passive: false }
 );

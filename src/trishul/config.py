@@ -178,6 +178,26 @@ class DiagnosticsConfig:
 
 
 @dataclass(frozen=True)
+class LiveBridgeConfig:
+    enabled: bool = False
+    host: str = "127.0.0.1"
+    port: int = 8765
+    telemetry_hz: float = 20.0
+    camera_hz: float = 15.0
+    jpeg_quality: int = 70
+    include_ground_truth: bool = True
+    auth_token: str = ""
+    allowed_origins: Tuple[str, ...] = (
+        "https://project-trishul.vercel.app",
+        "https://*-pritish-321s-projects.vercel.app",
+        "http://127.0.0.1",
+        "http://localhost",
+        "https://127.0.0.1",
+        "https://localhost",
+    )
+
+
+@dataclass(frozen=True)
 class TrishulConfig:
     simulation: SimulationConfig = field(default_factory=SimulationConfig)
     environment: EnvironmentConfig = field(default_factory=EnvironmentConfig)
@@ -190,6 +210,7 @@ class TrishulConfig:
     vio: VioConfig = field(default_factory=VioConfig)
     blackout: BlackoutConfig = field(default_factory=BlackoutConfig)
     diagnostics: DiagnosticsConfig = field(default_factory=DiagnosticsConfig)
+    live_bridge: LiveBridgeConfig = field(default_factory=LiveBridgeConfig)
 
     def validate(self) -> None:
         dt = self.simulation.basic_time_step_ms
@@ -223,6 +244,12 @@ class TrishulConfig:
             raise ValueError("blackout.duration_s must be > 0")
         if self.blackout.start_time_s < 0:
             raise ValueError("blackout.start_time_s must be >= 0")
+        if not (1 <= self.live_bridge.port <= 65535):
+            raise ValueError("live_bridge.port must be in 1..65535")
+        if self.live_bridge.telemetry_hz <= 0 or self.live_bridge.camera_hz <= 0:
+            raise ValueError("live_bridge telemetry_hz and camera_hz must be > 0")
+        if not (10 <= self.live_bridge.jpeg_quality <= 100):
+            raise ValueError("live_bridge.jpeg_quality must be in 10..100")
 
 
 def _to_vec3(values: Any) -> Tuple[float, float, float]:
@@ -249,6 +276,7 @@ def load_config(path: str | Path | None = None) -> TrishulConfig:
     vio_raw = raw.get("vio", {})
     blackout_raw = raw.get("blackout", {})
     diag_raw = raw.get("diagnostics", {})
+    bridge_raw = raw.get("live_bridge", {})
 
     waypoints_raw: List[List[float]] = ap_raw.get("patrol_waypoints", [])
     waypoints = (
@@ -403,6 +431,30 @@ def load_config(path: str | Path | None = None) -> TrishulConfig:
         vio=VioConfig(**vio_raw),
         blackout=BlackoutConfig(**blackout_raw),
         diagnostics=DiagnosticsConfig(**diag_raw),
+        live_bridge=LiveBridgeConfig(
+            enabled=bool(bridge_raw.get("enabled", LiveBridgeConfig.enabled)),
+            host=str(bridge_raw.get("host", LiveBridgeConfig.host)),
+            port=int(bridge_raw.get("port", LiveBridgeConfig.port)),
+            telemetry_hz=float(
+                bridge_raw.get("telemetry_hz", LiveBridgeConfig.telemetry_hz)
+            ),
+            camera_hz=float(bridge_raw.get("camera_hz", LiveBridgeConfig.camera_hz)),
+            jpeg_quality=int(
+                bridge_raw.get("jpeg_quality", LiveBridgeConfig.jpeg_quality)
+            ),
+            include_ground_truth=bool(
+                bridge_raw.get(
+                    "include_ground_truth", LiveBridgeConfig.include_ground_truth
+                )
+            ),
+            auth_token=str(bridge_raw.get("auth_token", LiveBridgeConfig.auth_token)),
+            allowed_origins=tuple(
+                str(o)
+                for o in bridge_raw.get(
+                    "allowed_origins", LiveBridgeConfig.allowed_origins
+                )
+            ),
+        ),
     )
     cfg.validate()
     return cfg

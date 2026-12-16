@@ -47,6 +47,8 @@ def main() -> int:
     parser.add_argument("--config", type=str, default=None, help="Path to simulation.yaml")
     parser.add_argument("--generate-world", action="store_true", help="Regenerate Webots world & textures")
     parser.add_argument("--launch", action="store_true", help="Launch Webots with trishul_battlefield.wbt")
+    parser.add_argument("--live-bridge", action="store_true", help="Enable local WebSocket live telemetry & camera bridge")
+    parser.add_argument("--bridge-port", type=int, default=None, help="Override local WebSocket bridge port (default: 8765)")
     parser.add_argument("--batch", action="store_true", help="Pass --batch to Webots")
     parser.add_argument("--plot", action="store_true", help="Generate Matplotlib telemetry plots from logs/")
     parser.add_argument("--evaluate", action="store_true", help="Evaluate VO trajectory vs Ground Truth")
@@ -113,6 +115,13 @@ def main() -> int:
         env = os.environ.copy()
         if args.config is not None:
             env["TRISHUL_CONFIG_PATH"] = str(Path(args.config).resolve())
+        if args.live_bridge:
+            env["TRISHUL_LIVE_BRIDGE"] = "1"
+            port = args.bridge_port or cfg.live_bridge.port
+            if args.bridge_port is not None:
+                env["TRISHUL_LIVE_BRIDGE_PORT"] = str(port)
+            print(f"Live Telemetry Bridge enabled on ws://{cfg.live_bridge.host}:{port}")
+            print(f"Dashboard Live URL: https://project-trishul.vercel.app/?mode=live&ws=ws://{cfg.live_bridge.host}:{port}")
         subprocess.Popen(cmd, cwd=str(PROJECT_ROOT), env=env)
 
     if not (args.generate_world or args.launch or args.plot or args.evaluate or args.evaluate_phase3):
