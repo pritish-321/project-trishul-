@@ -29,6 +29,7 @@ from trishul.live_bridge import LiveTelemetryBridge  # noqa: E402
 from trishul.drone import (  # noqa: E402
     AutopilotTrajectory,
     DroneFlightController,
+    ManualCommand,
     ManualInputHandler,
 )
 from trishul.ground_truth import GroundTruthRecorder  # noqa: E402
@@ -197,6 +198,8 @@ def main() -> None:
     max_sim_s_env = os.environ.get("TRISHUL_MAX_SIM_SECONDS")
     max_sim_s = float(max_sim_s_env) if max_sim_s_env else None
     paused = False
+    remote_manual_cmd = ManualCommand()
+    remote_manual_expire_wall = 0.0
     gt_path_xy = []
     last_ui_wall_s = 0.0
     ui_period_s = cfg.diagnostics.refresh_period_ms / 1000.0
@@ -217,6 +220,58 @@ def main() -> None:
                 break
 
             cmd = manual_input.poll()
+            if live_bridge is not None:
+                for bcmd in live_bridge.poll_commands():
+                    cname = bcmd.get("cmd")
+                    if cname == "manual_input":
+                        has_stick = (
+                            abs(bcmd["vx_norm"]) > 1e-3
+                            or abs(bcmd["vy_norm"]) > 1e-3
+                            or abs(bcmd["vz_norm"]) > 1e-3
+                            or abs(bcmd["yaw_norm"]) > 1e-3
+                        )
+                        spd = cfg.drone.max_horizontal_speed_mps * (
+                            cfg.drone.boost_multiplier if bcmd["boost"] else 1.0
+                        )
+                        remote_manual_cmd = ManualCommand(
+                            vx_body=bcmd["vx_norm"] * spd,
+                            vy_body=bcmd["vy_norm"] * spd,
+                            vz_world=bcmd["vz_norm"] * cfg.drone.max_vertical_speed_mps,
+                            yaw_rate=bcmd["yaw_norm"] * cfg.drone.max_yaw_rate_radps,
+                            boost_active=bcmd["boost"],
+                        )
+                        remote_manual_expire_wall = now_wall + 0.30
+                        if has_stick and autopilot_active:
+                            autopilot_active = False
+                            print("[TrishulController] Browser manual input -> Switched mode -> MANUAL")
+                    elif cname == "toggle_mode":
+                        cmd.toggle_mode = True
+                    elif cname == "set_mode":
+                        want_auto = bcmd.get("mode") == "AUTOPILOT"
+                        if want_auto != autopilot_active:
+                            cmd.toggle_mode = True
+                    elif cname == "set_trajectory":
+                        new_traj = bcmd.get("trajectory")
+                        if new_traj in ("urban_patrol", "figure_eight"):
+                            ap_cfg = type(cfg.autopilot)(
+                                **{**cfg.autopilot.__dict__, "trajectory_type": new_traj}
+                            )
+                            autopilot = AutopilotTrajectory(
+                                config=ap_cfg,
+                                home_xy=(cfg.environment.home_base[0], cfg.environment.home_base[1]),
+                            )
+                            print(f"[TrishulController] Switched trajectory -> {new_traj}")
+                    elif cname == "toggle_pause":
+                        cmd.toggle_pause = True
+                    elif cname == "set_pause":
+                        paused = bool(bcmd.get("paused", False))
+                    elif cname == "reset":
+                        cmd.reset_requested = True
+                    elif cname == "trigger_blackout":
+                        cmd.trigger_blackout = True
+                    elif cname == "save_snapshot":
+                        cmd.save_snapshot = True
+
             if cmd.toggle_mode:
                 autopilot_active = not autopilot_active
                 if autopilot_active:
@@ -252,8 +307,6 @@ def main() -> None:
 
             if paused:
                 # Hold hover cleanly while paused so Webots keeps UI & keyboard responsive
-                from trishul.drone.manual_input import ManualCommand
-
                 flight.step_manual(ManualCommand(), dt_s)
                 ap_status = "PAUSED"
             elif autopilot_active:
@@ -264,8 +317,19 @@ def main() -> None:
                     f"({target.progress_pct:.0f}%, loop #{autopilot.completed_loops})"
                 )
             else:
-                flight.step_manual(cmd, dt_s)
-                ap_status = "STANDBY (press M to start)"
+                local_active = (
+                    abs(cmd.vx_body) > 1e-6
+                    or abs(cmd.vy_body) > 1e-6
+                    or abs(cmd.vz_world) > 1e-6
+                    or abs(cmd.yaw_rate) > 1e-6
+                )
+                effective_cmd = (
+                    cmd
+                    if local_active
+                    else (remote_manual_cmd if now_wall <= remote_manual_expire_wall else cmd)
+                )
+                flight.step_manual(effective_cmd, dt_s)
+                ap_status = "STANDBY (press M or AUTOPILOT)"
 
             # Non-blocking sensor acquisition at configured rates
             imu.poll(sim_time_s)

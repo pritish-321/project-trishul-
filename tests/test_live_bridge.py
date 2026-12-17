@@ -255,3 +255,78 @@ def test_ws_bridge_streams_telemetry_jpeg_and_enforces_origin_token():
             sock.close()
     finally:
         bridge.stop()
+
+
+def _send_ws_text(sock: socket.socket, text: str) -> None:
+    payload = text.encode("utf-8")
+    n = len(payload)
+    header = bytearray([0x81])
+    if n < 126:
+        header.append(0x80 | n)
+    elif n < 65536:
+        header.append(0x80 | 126)
+        header.extend(struct.pack("!H", n))
+    else:
+        header.append(0x80 | 127)
+        header.extend(struct.pack("!Q", n))
+    mask = b"\x12\x34\x56\x78"
+    header.extend(mask)
+    masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+    sock.sendall(bytes(header) + masked)
+
+
+def test_ws_bridge_receives_and_validates_browser_commands():
+    base_cfg = load_config()
+    cfg = type(base_cfg)(
+        **{
+            **base_cfg.__dict__,
+            "live_bridge": LiveBridgeConfig(
+                enabled=True,
+                host="127.0.0.1",
+                port=0,
+                allowed_origins=("http://127.0.0.1",),
+            ),
+        }
+    )
+    bridge = LiveTelemetryBridge(cfg)
+    bridge.start()
+    try:
+        sock, resp, _ = _ws_connect("127.0.0.1", bridge.port, "/", origin="http://127.0.0.1")
+        assert b"101 Switching Protocols" in resp
+        try:
+            # Valid commands (including out-of-range clamping)
+            _send_ws_text(
+                sock,
+                json.dumps({"type": "cmd", "cmd": "manual_input", "vx_norm": 5.0, "vy_norm": -3.0, "vz_norm": 0.5, "yaw_norm": -1.0, "boost": True}),
+            )
+            _send_ws_text(sock, json.dumps({"type": "cmd", "cmd": "set_trajectory", "trajectory": "figure_eight"}))
+            _send_ws_text(sock, json.dumps({"type": "cmd", "cmd": "trigger_blackout"}))
+
+            # Malformed, unknown, and oversized commands must be silently ignored
+            _send_ws_text(sock, "{not valid json")
+            _send_ws_text(sock, json.dumps({"type": "cmd", "cmd": "unknown_action"}))
+            _send_ws_text(sock, json.dumps({"type": "cmd", "cmd": "set_trajectory", "trajectory": "invalid_path"}))
+            _send_ws_text(sock, json.dumps({"type": "cmd", "cmd": "reset", "pad": "x" * 5000}))
+            _send_ws_text(sock, json.dumps({"type": "cmd", "cmd": "reset"}))
+
+            collected = []
+            deadline = time.time() + 2.0
+            while time.time() < deadline and len(collected) < 4:
+                collected.extend(bridge.poll_commands())
+                if len(collected) < 4:
+                    time.sleep(0.02)
+
+            assert len(collected) == 4
+            assert collected[0]["cmd"] == "manual_input"
+            assert collected[0]["vx_norm"] == 1.0
+            assert collected[0]["vy_norm"] == -1.0
+            assert collected[0]["vz_norm"] == 0.5
+            assert collected[0]["yaw_norm"] == -1.0
+            assert collected[0]["boost"] is True
+            assert collected[1] == {"type": "cmd", "cmd": "set_trajectory", "trajectory": "figure_eight"}
+            assert collected[2] == {"type": "cmd", "cmd": "trigger_blackout"}
+            assert collected[3] == {"type": "cmd", "cmd": "reset"}
+        finally:
+            sock.close()
+    finally:
+        bridge.stop()

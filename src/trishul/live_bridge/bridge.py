@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import queue
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 from trishul.config import PROJECT_ROOT, TrishulConfig
 from trishul.ground_truth.recorder import GroundTruthSnapshot
@@ -39,11 +40,13 @@ class LiveTelemetryBridge:
             size_y_m=cfg.environment.size_y_m,
         )
         bcfg = cfg.live_bridge
+        self._cmd_queue: queue.Queue[Dict[str, Any]] = queue.Queue(maxsize=64)
         self._server = LocalWebSocketServer(
             host=bcfg.host,
             port=bcfg.port,
             auth_token=bcfg.auth_token,
             allowed_origins=bcfg.allowed_origins,
+            on_command=self._enqueue_command,
         )
         self._server.set_hello(serialize_hello(cfg, self._world_info))
 
@@ -76,6 +79,29 @@ class LiveTelemetryBridge:
             return
         self._server.stop()
         self._started = False
+
+    def _enqueue_command(self, cmd: Dict[str, Any]) -> None:
+        try:
+            self._cmd_queue.put_nowait(cmd)
+        except queue.Full:
+            try:
+                self._cmd_queue.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self._cmd_queue.put_nowait(cmd)
+            except queue.Full:
+                pass
+
+    def poll_commands(self) -> List[Dict[str, Any]]:
+        """Drain any pending validated browser control commands (non-blocking)."""
+        out: List[Dict[str, Any]] = []
+        while True:
+            try:
+                out.append(self._cmd_queue.get_nowait())
+            except queue.Empty:
+                break
+        return out
 
     def stats(self) -> LiveBridgeStats:
         snap = self._server.stats_snapshot

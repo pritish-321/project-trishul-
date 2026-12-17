@@ -11,8 +11,10 @@ import struct
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Dict, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Optional, Set, Tuple
 from urllib.parse import parse_qs, urlparse
+
+from trishul.live_bridge.types import MAX_CLIENT_CMD_BYTES, validate_client_command
 
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -91,12 +93,14 @@ class LocalWebSocketServer:
             "https://localhost",
         ),
         heartbeat_interval_s: float = 0.75,
+        on_command: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> None:
         self._host = str(host)
         self._port = int(port)
         self._auth_token = str(auth_token)
         self._allowed_origins = tuple(allowed_origins)
         self._heartbeat_s = float(heartbeat_interval_s)
+        self._on_command = on_command
 
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._thread: Optional[threading.Thread] = None
@@ -387,3 +391,17 @@ class LocalWebSocketServer:
                 async with client.write_lock:
                     client.writer.write(_encode_ws_frame(0xA, data))
                     await client.writer.drain()
+                continue
+            if opcode == 0x1 and self._on_command is not None:  # Text command
+                if len(data) > MAX_CLIENT_CMD_BYTES:
+                    continue
+                try:
+                    parsed = json.loads(data.decode("utf-8"))
+                except Exception:
+                    continue
+                cmd_dict = validate_client_command(parsed)
+                if cmd_dict is not None:
+                    try:
+                        self._on_command(cmd_dict)
+                    except Exception:
+                        self._errors += 1

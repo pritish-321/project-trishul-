@@ -57,6 +57,7 @@ const btnPlay = document.getElementById("btn-play");
 const btnReset = document.getElementById("btn-reset");
 const btnView = document.getElementById("btn-view");
 const btnFollow = document.getElementById("btn-follow");
+const btnCamReset = document.getElementById("btn-cam-reset");
 const speedSelect = document.getElementById("speed-select");
 const evalPlotImg = document.getElementById("eval-plot");
 const evalPlotFallback = document.getElementById("eval-plot-fallback");
@@ -69,6 +70,24 @@ const wsUrlInput = document.getElementById("ws-url-input");
 const wsTokenInput = document.getElementById("ws-token-input");
 const chkAutoReconnect = document.getElementById("chk-auto-reconnect");
 const chkCamOverlay = document.getElementById("chk-cam-overlay");
+
+const liveFlightDeck = document.getElementById("live-flight-deck");
+const btnLiveManual = document.getElementById("btn-live-manual");
+const btnLiveAuto = document.getElementById("btn-live-auto");
+const liveTrajSelect = document.getElementById("live-traj-select");
+const btnLivePause = document.getElementById("btn-live-pause");
+const btnLiveReset = document.getElementById("btn-live-reset");
+const btnLiveBlackout = document.getElementById("btn-live-blackout");
+const chkKbdFlight = document.getElementById("chk-kbd-flight");
+const liveCmdReadout = document.getElementById("live-cmd-readout");
+const flightPadButtons = Array.from(document.querySelectorAll(".f-key[data-fcmd]"));
+
+const liveControl = {
+  kbKeys: new Set(),
+  btnKeys: new Set(),
+  txTimer: null,
+  sentZeroOnRelease: true,
+};
 
 function fmt(val, decimals = 2, suffix = "") {
   return Number.isFinite(val) ? `${val.toFixed(decimals)}${suffix}` : "N/A";
@@ -640,6 +659,7 @@ function setDashboardMode(mode, autoConnect = true) {
   document.getElementById("replay-only-controls").classList.toggle("hidden", isLive);
   document.getElementById("live-cam-wrap").classList.toggle("hidden", !isLive);
   document.getElementById("cam-notice").classList.toggle("hidden", isLive);
+  if (liveFlightDeck) liveFlightDeck.classList.toggle("hidden", !isLive);
 
   const globalBadge = document.getElementById("global-source-badge");
   const sourcePill = document.getElementById("source-pill");
@@ -648,10 +668,13 @@ function setDashboardMode(mode, autoConnect = true) {
   if (isLive) {
     stopPlayback();
     clearLoadError();
+    followDrone = true;
+    zoomScale = 1.55;
+    btnFollow.textContent = "Camera: Follow Drone";
     globalBadge.textContent = "LIVE WEBOTS TELEMETRY";
     globalBadge.className = "badge live";
     sourcePill.textContent = "SOURCE: LIVE LOCAL BRIDGE";
-    globalNote.textContent = "Live Local Webots Connection Mode";
+    globalNote.textContent = "Live Local Webots Interactive Control Mode";
 
     const statusPill = document.getElementById("playback-status");
     statusPill.textContent = "LIVE STREAM";
@@ -675,7 +698,11 @@ function setDashboardMode(mode, autoConnect = true) {
     }
   } else {
     dashboardMode = "replay";
+    clearLiveStickInputs();
     disconnectLive(true);
+    followDrone = false;
+    zoomScale = 1.05;
+    btnFollow.textContent = "Camera: Free Orbit";
     globalBadge.textContent = "RECORDED WEBOTS REPLAY";
     globalBadge.className = "badge replay";
     sourcePill.textContent = "SOURCE: SAVED LOGS (REPLAY)";
@@ -1155,6 +1182,7 @@ function renderLiveState() {
   renderImuPanel(runView, cur);
   renderVioPanel(runView, cur);
   renderLivePerformanceMetrics(pkt);
+  renderLiveFlightDeck(pkt);
   drawLiveCameraFrame();
 
   if (viewMode === "3d") {
@@ -1172,11 +1200,19 @@ function drawBattlefield3D(visible, all, cur) {
   const h = trajCanvas.height;
   trajCtx.clearRect(0, 0, w, h);
 
+  const primaryPose = cur.gt
+    ? [cur.gt[0], cur.gt[1], Number.isFinite(cur.gt[2]) ? cur.gt[2] : 8.0]
+    : cur.vio
+    ? [cur.vio[0], cur.vio[1], cur.vio.length >= 3 && Number.isFinite(cur.vio[2]) ? cur.vio[2] : 8.0]
+    : cur.vo
+    ? [cur.vo[0], cur.vo[1], 8.0]
+    : null;
+
   let targetX = 0;
   let targetY = 0;
-  if (followDrone && cur.gt) {
-    targetX = cur.gt[0];
-    targetY = cur.gt[1];
+  if (followDrone && primaryPose) {
+    targetX = primaryPose[0];
+    targetY = primaryPose[1];
   }
 
   const cosY = Math.cos(orbitYaw);
@@ -1196,14 +1232,46 @@ function drawBattlefield3D(visible, all, cur) {
     const rzDepth = -ry * sinP + dz * cosP + camDist;
     if (rzDepth < 2) return null;
     const k = focal / rzDepth;
-    return [w * 0.5 + rx * k, h * 0.56 - ryTilt * k, rzDepth];
+    return [w * 0.5 + rx * k, h * 0.56 - ryTilt * k, rzDepth, k];
   };
 
-  // Terrain grid matching 100m x 100m ENU arena
+  // Terrain grid + tactical arena perimeter + cross roads matching 100m x 100m ENU arena
   const halfSpan = Math.min(50, Math.round((worldData.size_x_m || 100) * 0.5));
+  const arenaCorners = [
+    project(-halfSpan, -halfSpan, 0),
+    project(halfSpan, -halfSpan, 0),
+    project(halfSpan, halfSpan, 0),
+    project(-halfSpan, halfSpan, 0),
+  ];
+  if (arenaCorners.every(Boolean)) {
+    trajCtx.fillStyle = "rgba(11, 18, 28, 0.72)";
+    trajCtx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+    trajCtx.lineWidth = 1.5;
+    trajCtx.beginPath();
+    trajCtx.moveTo(arenaCorners[0][0], arenaCorners[0][1]);
+    arenaCorners.slice(1).forEach((p) => trajCtx.lineTo(p[0], p[1]));
+    trajCtx.closePath();
+    trajCtx.fill();
+    trajCtx.stroke();
+  }
+
+  // Cross-axis asphalt roadways
+  const drawRoadStrip = (x0, y0, x1, y1) => {
+    const pts = [project(x0, y0, 0.015), project(x1, y0, 0.015), project(x1, y1, 0.015), project(x0, y1, 0.015)];
+    if (!pts.every(Boolean)) return;
+    trajCtx.fillStyle = "rgba(30, 41, 59, 0.52)";
+    trajCtx.beginPath();
+    trajCtx.moveTo(pts[0][0], pts[0][1]);
+    pts.slice(1).forEach((p) => trajCtx.lineTo(p[0], p[1]));
+    trajCtx.closePath();
+    trajCtx.fill();
+  };
+  drawRoadStrip(-halfSpan, -2.6, halfSpan, 2.6);
+  drawRoadStrip(-2.6, -halfSpan, 2.6, halfSpan);
+
   trajCtx.lineWidth = 1;
   for (let m = -48; m <= 48; m += 8) {
-    trajCtx.strokeStyle = m === 0 ? "rgba(56, 189, 248, 0.28)" : "rgba(36, 50, 71, 0.5)";
+    trajCtx.strokeStyle = m === 0 ? "rgba(56, 189, 248, 0.32)" : "rgba(36, 50, 71, 0.45)";
     const a1 = project(m, -halfSpan, 0);
     const b1 = project(m, halfSpan, 0);
     if (a1 && b1) {
@@ -1216,18 +1284,42 @@ function drawBattlefield3D(visible, all, cur) {
     }
   }
 
-  // Home Base pad at (0, 0, 0.02)
+  // Compass markers around arena
+  [
+    ["N (+Y)", 0, halfSpan + 3.2],
+    ["S (-Y)", 0, -halfSpan - 3.2],
+    ["E (+X)", halfSpan + 3.2, 0],
+    ["W (-X)", -halfSpan - 3.2, 0],
+  ].forEach(([lbl, cx, cy]) => {
+    const p = project(cx, cy, 0.2);
+    if (!p) return;
+    trajCtx.fillStyle = "rgba(148, 163, 184, 0.8)";
+    trajCtx.font = "bold 10px monospace";
+    trajCtx.textAlign = "center";
+    trajCtx.fillText(lbl, p[0], p[1]);
+  });
+  trajCtx.textAlign = "left";
+
+  // Home Base helipad at (0, 0, 0.04)
   const padPts = [[-4.8, -4.8], [4.8, -4.8], [4.8, 4.8], [-4.8, 4.8]].map(([px, py]) => project(px, py, 0.04));
   if (padPts.every(Boolean)) {
-    trajCtx.fillStyle = "rgba(250, 204, 21, 0.14)";
-    trajCtx.strokeStyle = "rgba(250, 204, 21, 0.72)";
-    trajCtx.lineWidth = 1.5;
+    trajCtx.fillStyle = "rgba(250, 204, 21, 0.16)";
+    trajCtx.strokeStyle = "rgba(250, 204, 21, 0.82)";
+    trajCtx.lineWidth = 1.6;
     trajCtx.beginPath();
     trajCtx.moveTo(padPts[0][0], padPts[0][1]);
     padPts.slice(1).forEach((p) => trajCtx.lineTo(p[0], p[1]));
     trajCtx.closePath();
     trajCtx.fill();
     trajCtx.stroke();
+    const hp = project(0, 0, 0.06);
+    if (hp) {
+      trajCtx.fillStyle = "rgba(250, 204, 21, 0.72)";
+      trajCtx.font = "bold 11px monospace";
+      trajCtx.textAlign = "center";
+      trajCtx.fillText("H", hp[0], hp[1] + 4);
+      trajCtx.textAlign = "left";
+    }
   }
 
   // Home beacons from worlds/trishul_battlefield.wbt
@@ -1277,11 +1369,12 @@ function drawBattlefield3D(visible, all, cur) {
       const top = corners.map(([wx, wy]) => project(wx, wy, zt));
       if (!base.every(Boolean) || !top.every(Boolean)) return;
 
-      trajCtx.fillStyle = "rgba(30, 41, 59, 0.62)";
-      trajCtx.strokeStyle = "rgba(100, 116, 139, 0.5)";
       trajCtx.lineWidth = 1;
       for (let i = 0; i < 4; i++) {
         const n = (i + 1) % 4;
+        const shade = i === 0 || i === 1 ? "rgba(30, 41, 59, 0.72)" : "rgba(20, 29, 43, 0.76)";
+        trajCtx.fillStyle = shade;
+        trajCtx.strokeStyle = "rgba(100, 116, 139, 0.55)";
         trajCtx.beginPath();
         trajCtx.moveTo(base[i][0], base[i][1]);
         trajCtx.lineTo(base[n][0], base[n][1]);
@@ -1291,7 +1384,8 @@ function drawBattlefield3D(visible, all, cur) {
         trajCtx.fill();
         trajCtx.stroke();
       }
-      trajCtx.fillStyle = "rgba(51, 65, 85, 0.78)";
+      trajCtx.fillStyle = "rgba(56, 72, 94, 0.85)";
+      trajCtx.strokeStyle = "rgba(148, 163, 184, 0.55)";
       trajCtx.beginPath();
       trajCtx.moveTo(top[0][0], top[0][1]);
       top.slice(1).forEach((p) => trajCtx.lineTo(p[0], p[1]));
@@ -1394,90 +1488,284 @@ function drawBattlefield3D(visible, all, cur) {
     }
   });
 
-  // Drone pose at current GT position + actual GT altitude
-  if (cur.gt) {
-    const gx = cur.gt[0];
-    const gy = cur.gt[1];
-    const gz = Number.isFinite(cur.gt[2]) ? cur.gt[2] : 8.0;
-    const yawDeg = Array.isArray(cur.gt_rpy) ? cur.gt_rpy[2] : cur.yaw_deg || 0;
-    const yaw = (yawDeg * Math.PI) / 180;
-    const dPos = project(gx, gy, gz);
-    const gPos = project(gx, gy, 0.08);
+  // Articulated 3D quadcopter helper (FLU body rotated into ENU world)
+  const drawQuadcopter3D = (posXYZ, rpyDeg, rotorPhase, opts) => {
+    const [dx, dy, dz] = posXYZ;
+    const roll = ((rpyDeg?.[0] || 0) * Math.PI) / 180;
+    const pitch = ((rpyDeg?.[1] || 0) * Math.PI) / 180;
+    const yaw = ((rpyDeg?.[2] || 0) * Math.PI) / 180;
+    const sc = opts.scaleM || 1.9;
+    const cr = Math.cos(roll), sr = Math.sin(roll);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
 
-    const fovHalf = Math.max(1.8, gz * 0.4);
-    const fovCorners = [
-      project(gx - fovHalf, gy - fovHalf, 0.05),
-      project(gx + fovHalf, gy - fovHalf, 0.05),
-      project(gx + fovHalf, gy + fovHalf, 0.05),
-      project(gx - fovHalf, gy + fovHalf, 0.05),
+    // Rz(yaw) * Ry(pitch) * Rx(roll)
+    const bodyToWorld = (bx, by, bz) => {
+      const lx = bx * sc, ly = by * sc, lz = bz * sc;
+      const y1 = ly * cr - lz * sr;
+      const z1 = ly * sr + lz * cr;
+      const x2 = lx * cp + z1 * sp;
+      const z2 = -lx * sp + z1 * cp;
+      const wx = x2 * cy - y1 * sy + dx;
+      const wy = x2 * sy + y1 * cy + dy;
+      return project(wx, wy, z2 + dz);
+    };
+
+    const dPos = project(dx, dy, dz);
+    if (!dPos) return;
+
+    if (opts.showShadow) {
+      const gPos = project(dx, dy, 0.06);
+      if (gPos) {
+        trajCtx.save();
+        trajCtx.strokeStyle = opts.isBlackout ? "rgba(239, 68, 68, 0.55)" : "rgba(56, 189, 248, 0.45)";
+        trajCtx.setLineDash([4, 4]);
+        trajCtx.lineWidth = 1.3;
+        trajCtx.beginPath(); trajCtx.moveTo(dPos[0], dPos[1]); trajCtx.lineTo(gPos[0], gPos[1]); trajCtx.stroke();
+        trajCtx.setLineDash([]);
+        // Ground beacon ring
+        const pulseR = 10 + 3 * Math.sin(performance.now() * 0.006);
+        trajCtx.fillStyle = "rgba(15, 23, 42, 0.65)";
+        trajCtx.beginPath(); trajCtx.ellipse(gPos[0], gPos[1], 11, 5.5, 0, 0, Math.PI * 2); trajCtx.fill();
+        trajCtx.strokeStyle = opts.isBlackout ? "rgba(239, 68, 68, 0.78)" : "rgba(56, 189, 248, 0.75)";
+        trajCtx.lineWidth = 1.4;
+        trajCtx.beginPath(); trajCtx.ellipse(gPos[0], gPos[1], pulseR, pulseR * 0.5, 0, 0, Math.PI * 2); trajCtx.stroke();
+        trajCtx.restore();
+      }
+    }
+
+    if (opts.showFovCone) {
+      const fovHalf = Math.max(2.0, dz * 0.42);
+      const localCorners = [
+        [fovHalf, -fovHalf],
+        [fovHalf, fovHalf],
+        [-fovHalf, fovHalf],
+        [-fovHalf, -fovHalf],
+      ].map(([lx, ly]) => project(dx + lx * cy - ly * sy, dy + lx * sy + ly * cy, 0.05));
+
+      if (localCorners.every(Boolean)) {
+        trajCtx.save();
+        trajCtx.fillStyle = opts.isBlackout ? "rgba(239, 68, 68, 0.14)" : "rgba(56, 189, 248, 0.11)";
+        trajCtx.strokeStyle = opts.isBlackout ? "rgba(239, 68, 68, 0.75)" : "rgba(56, 189, 248, 0.5)";
+        trajCtx.lineWidth = 1.3;
+        trajCtx.beginPath();
+        trajCtx.moveTo(localCorners[0][0], localCorners[0][1]);
+        localCorners.slice(1).forEach((p) => trajCtx.lineTo(p[0], p[1]));
+        trajCtx.closePath();
+        trajCtx.fill();
+        trajCtx.stroke();
+        localCorners.forEach((c) => {
+          trajCtx.beginPath(); trajCtx.moveTo(dPos[0], dPos[1]); trajCtx.lineTo(c[0], c[1]); trajCtx.stroke();
+        });
+        if (opts.isBlackout) {
+          trajCtx.beginPath();
+          trajCtx.moveTo(localCorners[0][0], localCorners[0][1]); trajCtx.lineTo(localCorners[2][0], localCorners[2][1]);
+          trajCtx.moveTo(localCorners[1][0], localCorners[1][1]); trajCtx.lineTo(localCorners[3][0], localCorners[3][1]);
+          trajCtx.stroke();
+        }
+        trajCtx.restore();
+      }
+    }
+
+    trajCtx.save();
+    if (opts.isGhost) trajCtx.globalAlpha = 0.65;
+
+    // Landing skids
+    if (!opts.isGhost) {
+      trajCtx.strokeStyle = "#64748b";
+      trajCtx.lineWidth = 2.0;
+      [-0.36, 0.36].forEach((syOff) => {
+        const s0 = bodyToWorld(-0.48, syOff, -0.26);
+        const s1 = bodyToWorld(0.48, syOff, -0.26);
+        const c0 = bodyToWorld(-0.22, syOff * 0.75, 0.0);
+        const c1 = bodyToWorld(0.22, syOff * 0.75, 0.0);
+        if (s0 && s1) {
+          trajCtx.beginPath(); trajCtx.moveTo(s0[0], s0[1]); trajCtx.lineTo(s1[0], s1[1]); trajCtx.stroke();
+        }
+        if (s0 && c0) {
+          trajCtx.beginPath(); trajCtx.moveTo(s0[0], s0[1]); trajCtx.lineTo(c0[0], c0[1]); trajCtx.stroke();
+        }
+        if (s1 && c1) {
+          trajCtx.beginPath(); trajCtx.moveTo(s1[0], s1[1]); trajCtx.lineTo(c1[0], c1[1]); trajCtx.stroke();
+        }
+      });
+    }
+
+    // X-frame arms & spinning rotors
+    const rotorOffsets = [
+      [0.88, 0.88, true, 1],
+      [0.88, -0.88, true, -1],
+      [-0.88, 0.88, false, -1],
+      [-0.88, -0.88, false, 1],
     ];
+    rotorOffsets.forEach(([ax, ay, isFront, spinDir]) => {
+      const hub = bodyToWorld(ax * 0.22, ay * 0.22, 0.02);
+      const tip = bodyToWorld(ax, ay, 0.12);
+      if (!hub || !tip) return;
 
-    if (dPos && fovCorners.every(Boolean)) {
-      trajCtx.fillStyle = cur.blk ? "rgba(239, 68, 68, 0.14)" : "rgba(56, 189, 248, 0.11)";
-      trajCtx.strokeStyle = cur.blk ? "rgba(239, 68, 68, 0.65)" : "rgba(56, 189, 248, 0.45)";
-      trajCtx.lineWidth = 1.2;
+      trajCtx.strokeStyle = opts.isGhost
+        ? "#22c55e"
+        : isFront
+        ? "#38bdf8"
+        : "#cbd5e1";
+      trajCtx.lineWidth = opts.isGhost ? 2.0 : 3.4;
+      trajCtx.beginPath(); trajCtx.moveTo(hub[0], hub[1]); trajCtx.lineTo(tip[0], tip[1]); trajCtx.stroke();
+
+      // Motor hub
+      trajCtx.fillStyle = opts.isGhost ? "#22c55e" : "#e2e8f0";
+      trajCtx.beginPath(); trajCtx.arc(tip[0], tip[1], opts.isGhost ? 2.4 : 3.4, 0, Math.PI * 2); trajCtx.fill();
+
+      // Rotor disc + spinning blades
+      const edgePt = bodyToWorld(ax + 0.56, ay, 0.14);
+      const rPx = edgePt ? Math.max(8, Math.hypot(edgePt[0] - tip[0], edgePt[1] - tip[1])) : 12;
+      trajCtx.fillStyle = opts.isGhost
+        ? "rgba(34, 197, 94, 0.14)"
+        : opts.isBlackout
+        ? "rgba(239, 68, 68, 0.16)"
+        : isFront
+        ? "rgba(56, 189, 248, 0.20)"
+        : "rgba(148, 163, 184, 0.16)";
+      trajCtx.strokeStyle = opts.isGhost
+        ? "#22c55e"
+        : opts.isBlackout
+        ? "#ef4444"
+        : isFront
+        ? "#38bdf8"
+        : "#94a3b8";
+      trajCtx.lineWidth = 1.5;
+      trajCtx.beginPath(); trajCtx.ellipse(tip[0], tip[1], rPx, rPx * 0.55, 0, 0, Math.PI * 2); trajCtx.fill(); trajCtx.stroke();
+
+      const ang = rotorPhase * spinDir + (isFront ? 0.4 : 1.9);
+      const bx0 = bodyToWorld(ax + 0.52 * Math.cos(ang), ay + 0.52 * Math.sin(ang), 0.14);
+      const bx1 = bodyToWorld(ax - 0.52 * Math.cos(ang), ay - 0.52 * Math.sin(ang), 0.14);
+      if (bx0 && bx1) {
+        trajCtx.strokeStyle = opts.isGhost ? "#86efac" : "#f8fafc";
+        trajCtx.lineWidth = 1.8;
+        trajCtx.beginPath(); trajCtx.moveTo(bx0[0], bx0[1]); trajCtx.lineTo(bx1[0], bx1[1]); trajCtx.stroke();
+      }
+    });
+
+    // Fuselage body & top avionics canopy
+    const bodyHull = [
+      bodyToWorld(0.62, -0.22, 0.04),
+      bodyToWorld(0.62, 0.22, 0.04),
+      bodyToWorld(-0.56, 0.26, 0.04),
+      bodyToWorld(-0.56, -0.26, 0.04),
+    ];
+    if (bodyHull.every(Boolean)) {
+      trajCtx.fillStyle = opts.isGhost ? "rgba(34, 197, 94, 0.28)" : "#1e293b";
+      trajCtx.strokeStyle = opts.isGhost ? "#4ade80" : "#94a3b8";
+      trajCtx.lineWidth = 1.6;
       trajCtx.beginPath();
-      trajCtx.moveTo(fovCorners[0][0], fovCorners[0][1]);
-      fovCorners.slice(1).forEach((p) => trajCtx.lineTo(p[0], p[1]));
+      trajCtx.moveTo(bodyHull[0][0], bodyHull[0][1]);
+      bodyHull.slice(1).forEach((p) => trajCtx.lineTo(p[0], p[1]));
       trajCtx.closePath();
       trajCtx.fill();
       trajCtx.stroke();
-
-      fovCorners.forEach((c) => {
-        trajCtx.beginPath(); trajCtx.moveTo(dPos[0], dPos[1]); trajCtx.lineTo(c[0], c[1]); trajCtx.stroke();
-      });
+    }
+    const canopy = [
+      bodyToWorld(0.38, -0.14, 0.18),
+      bodyToWorld(0.38, 0.14, 0.18),
+      bodyToWorld(-0.34, 0.16, 0.18),
+      bodyToWorld(-0.34, -0.16, 0.18),
+    ];
+    if (canopy.every(Boolean)) {
+      trajCtx.fillStyle = opts.isGhost ? "rgba(74, 222, 128, 0.45)" : opts.isBlackout ? "#ef4444" : "#38bdf8";
+      trajCtx.beginPath();
+      trajCtx.moveTo(canopy[0][0], canopy[0][1]);
+      canopy.slice(1).forEach((p) => trajCtx.lineTo(p[0], p[1]));
+      trajCtx.closePath();
+      trajCtx.fill();
     }
 
-    if (dPos && gPos) {
-      trajCtx.strokeStyle = "rgba(148, 163, 184, 0.45)";
-      trajCtx.setLineDash([4, 4]);
-      trajCtx.beginPath(); trajCtx.moveTo(dPos[0], dPos[1]); trajCtx.lineTo(gPos[0], gPos[1]); trajCtx.stroke();
-      trajCtx.setLineDash([]);
+    // Forward nose vector + front/rear LEDs
+    const nose = bodyToWorld(1.55, 0, 0.08);
+    if (nose) {
+      trajCtx.strokeStyle = opts.isGhost ? "#4ade80" : "#facc15";
+      trajCtx.lineWidth = 2.4;
+      trajCtx.beginPath(); trajCtx.moveTo(dPos[0], dPos[1]); trajCtx.lineTo(nose[0], nose[1]); trajCtx.stroke();
+      trajCtx.fillStyle = opts.isGhost ? "#4ade80" : "#fde047";
+      trajCtx.beginPath(); trajCtx.arc(nose[0], nose[1], 3.2, 0, Math.PI * 2); trajCtx.fill();
+    }
+    const tailLed = bodyToWorld(-0.62, 0, 0.09);
+    if (tailLed && !opts.isGhost) {
+      trajCtx.fillStyle = "#ef4444";
+      trajCtx.beginPath(); trajCtx.arc(tailLed[0], tailLed[1], 3.0, 0, Math.PI * 2); trajCtx.fill();
     }
 
-    const armLen = 1.65;
-    const armAngles = [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75];
-    if (dPos) {
-      armAngles.forEach((ang, idx) => {
-        const rx = gx + armLen * Math.cos(yaw + ang);
-        const ry = gy + armLen * Math.sin(yaw + ang);
-        const rPt = project(rx, ry, gz + 0.12);
-        if (!rPt) return;
-        trajCtx.strokeStyle = idx < 2 ? "#38bdf8" : "#cbd5e1";
-        trajCtx.lineWidth = 2.8;
-        trajCtx.beginPath(); trajCtx.moveTo(dPos[0], dPos[1]); trajCtx.lineTo(rPt[0], rPt[1]); trajCtx.stroke();
-
-        trajCtx.strokeStyle = cur.blk ? "#ef4444" : "#22c55e";
-        trajCtx.lineWidth = 1.5;
-        trajCtx.beginPath(); trajCtx.arc(rPt[0], rPt[1], 7, 0, Math.PI * 2); trajCtx.stroke();
-      });
-
-      const nose = project(gx + 2.4 * Math.cos(yaw), gy + 2.4 * Math.sin(yaw), gz + 0.14);
-      if (nose) {
-        trajCtx.strokeStyle = "#facc15";
-        trajCtx.lineWidth = 2.2;
-        trajCtx.beginPath(); trajCtx.moveTo(dPos[0], dPos[1]); trajCtx.lineTo(nose[0], nose[1]); trajCtx.stroke();
-      }
-
-      trajCtx.fillStyle = "#3b82f6";
-      trajCtx.beginPath(); trajCtx.arc(dPos[0], dPos[1], 5, 0, Math.PI * 2); trajCtx.fill();
+    // Floating 3D HUD tag
+    if (opts.labelText) {
+      trajCtx.font = "bold 11px monospace";
+      const tw = trajCtx.measureText(opts.labelText).width;
+      const lx = Math.min(w - tw - 16, Math.max(8, dPos[0] + 18));
+      const ly = Math.max(24, dPos[1] - 24);
+      trajCtx.fillStyle = "rgba(11, 16, 24, 0.86)";
+      trajCtx.strokeStyle = opts.isBlackout ? "#ef4444" : "#38bdf8";
+      trajCtx.lineWidth = 1.2;
+      trajCtx.beginPath();
+      trajCtx.rect(lx - 5, ly - 13, tw + 10, 18);
+      trajCtx.fill();
+      trajCtx.stroke();
+      trajCtx.fillStyle = opts.isBlackout ? "#fecaca" : "#e2e8f0";
+      trajCtx.fillText(opts.labelText, lx, ly);
     }
 
-    const estPt = cur.vio
-      ? [cur.vio[0], cur.vio[1], cur.vio.length >= 3 ? cur.vio[2] : gz]
-      : cur.vo
-      ? [cur.vo[0], cur.vo[1], gz]
+    trajCtx.restore();
+  };
+
+  const pausedSim = typeof cur.mode === "string" && cur.mode.includes("PAUSED");
+  const rotorPhase = pausedSim ? 0.5 : performance.now() * 0.025;
+
+  const estPt = cur.vio
+    ? [cur.vio[0], cur.vio[1], cur.vio.length >= 3 && Number.isFinite(cur.vio[2]) ? cur.vio[2] : (primaryPose ? primaryPose[2] : 8.0)]
+    : cur.vo
+    ? [cur.vo[0], cur.vo[1], primaryPose ? primaryPose[2] : 8.0]
+    : null;
+
+  // Draw VIO / VO estimated ghost quadcopter + drift tether when distinct from primary GT drone
+  if (cur.gt && estPt) {
+    const gPos = project(cur.gt[0], cur.gt[1], Number.isFinite(cur.gt[2]) ? cur.gt[2] : 8.0);
+    const ePos = project(estPt[0], estPt[1], estPt[2]);
+    if (gPos && ePos) {
+      trajCtx.save();
+      trajCtx.strokeStyle = cur.blk ? "rgba(239, 68, 68, 0.78)" : "rgba(34, 197, 94, 0.65)";
+      trajCtx.setLineDash([3, 3]);
+      trajCtx.lineWidth = 1.5;
+      trajCtx.beginPath(); trajCtx.moveTo(gPos[0], gPos[1]); trajCtx.lineTo(ePos[0], ePos[1]); trajCtx.stroke();
+      trajCtx.restore();
+    }
+    const ghostRpy = Array.isArray(cur.vio_rpy) ? cur.vio_rpy : [0, 0, cur.yaw_deg || 0];
+    drawQuadcopter3D(estPt, ghostRpy, rotorPhase, {
+      isGhost: true,
+      isBlackout: Boolean(cur.blk),
+      scaleM: 1.55,
+      showFovCone: false,
+      showShadow: false,
+      labelText: null,
+    });
+  }
+
+  // Draw primary 3D quadcopter (GT pose when present, else VIO/VO fallback so drone is ALWAYS visible)
+  if (primaryPose) {
+    const primaryRpy = Array.isArray(cur.gt_rpy)
+      ? cur.gt_rpy
+      : Array.isArray(cur.vio_rpy)
+      ? cur.vio_rpy
+      : [0, 0, cur.yaw_deg || 0];
+    const spd = Array.isArray(cur.vio_vel)
+      ? Math.hypot(cur.vio_vel[0] || 0, cur.vio_vel[1] || 0)
       : null;
-    if (estPt) {
-      const ePos = project(estPt[0], estPt[1], estPt[2]);
-      if (ePos) {
-        trajCtx.fillStyle = cur.blk ? "#ef4444" : cur.vio ? "#22c55e" : "#06b6d4";
-        trajCtx.beginPath(); trajCtx.arc(ePos[0], ePos[1], 5.8, 0, Math.PI * 2); trajCtx.fill();
-        trajCtx.strokeStyle = "#fff";
-        trajCtx.lineWidth = 1.2;
-        trajCtx.stroke();
-      }
-    }
+    const altStr = `ALT ${primaryPose[2].toFixed(1)}m`;
+    const spdStr = spd !== null ? ` · ${spd.toFixed(1)}m/s` : "";
+    const tagMode = cur.blk ? " · BLACKOUT" : (cur.mode && cur.mode.includes("MANUAL")) ? " · MANUAL" : "";
+    drawQuadcopter3D(primaryPose, primaryRpy, rotorPhase, {
+      isGhost: false,
+      isBlackout: Boolean(cur.blk),
+      scaleM: 1.95,
+      showFovCone: true,
+      showShadow: true,
+      labelText: `TRISHUL ${altStr}${spdStr}${tagMode}`,
+    });
   }
 }
 
@@ -1862,6 +2150,227 @@ btnFollow.onclick = () => {
   if (dashboardMode === "live") renderLiveState();
   else renderFrame();
 };
+
+if (btnCamReset) {
+  btnCamReset.onclick = () => {
+    orbitYaw = -0.68;
+    orbitPitch = 0.62;
+    zoomScale = followDrone ? 1.55 : 1.05;
+    if (dashboardMode === "live") renderLiveState();
+    else renderFrame();
+  };
+}
+
+function sendLiveCommand(payload) {
+  if (!liveState.socket || liveState.socket.readyState !== WebSocket.OPEN) return false;
+  try {
+    liveState.socket.send(JSON.stringify(payload));
+    return true;
+  } catch (_err) {
+    return false;
+  }
+}
+
+function getCombinedStickState() {
+  const active = new Set([...liveControl.kbKeys, ...liveControl.btnKeys]);
+  const vx = (active.has("fwd") ? 1 : 0) - (active.has("back") ? 1 : 0);
+  const vy = (active.has("left") ? 1 : 0) - (active.has("right") ? 1 : 0);
+  const vz = (active.has("up") ? 1 : 0) - (active.has("down") ? 1 : 0);
+  const yaw = (active.has("yaw_l") ? 1 : 0) - (active.has("yaw_r") ? 1 : 0);
+  const boost = active.has("boost");
+  const hasMotion = vx !== 0 || vy !== 0 || vz !== 0 || yaw !== 0;
+  return { active, vx, vy, vz, yaw, boost, hasMotion };
+}
+
+function updateFlightPadUI() {
+  const st = getCombinedStickState();
+  flightPadButtons.forEach((btn) => {
+    const key = btn.getAttribute("data-fcmd");
+    btn.classList.toggle("pressed", st.active.has(key));
+  });
+  if (liveCmdReadout) {
+    if (st.hasMotion) {
+      liveCmdReadout.textContent = `CMD ACTIVE: vx ${st.vx.toFixed(1)}, vy ${st.vy.toFixed(1)}, vz ${st.vz.toFixed(1)} · yaw ${st.yaw.toFixed(1)}${st.boost ? " · BOOST" : ""}`;
+    } else {
+      liveCmdReadout.textContent = "CMD: IDLE (0.0, 0.0, 0.0) · Yaw 0.0 · Press W/A/S/D or hold buttons to fly";
+    }
+  }
+}
+
+function flushLiveStickInput() {
+  updateFlightPadUI();
+  if (dashboardMode !== "live" || !liveState.socket || liveState.socket.readyState !== WebSocket.OPEN) return;
+  const st = getCombinedStickState();
+  if (st.hasMotion) {
+    liveControl.sentZeroOnRelease = false;
+    sendLiveCommand({
+      type: "cmd",
+      cmd: "manual_input",
+      vx_norm: st.vx,
+      vy_norm: st.vy,
+      vz_norm: st.vz,
+      yaw_norm: st.yaw,
+      boost: st.boost,
+    });
+  } else if (!liveControl.sentZeroOnRelease) {
+    liveControl.sentZeroOnRelease = true;
+    sendLiveCommand({
+      type: "cmd",
+      cmd: "manual_input",
+      vx_norm: 0,
+      vy_norm: 0,
+      vz_norm: 0,
+      yaw_norm: 0,
+      boost: false,
+    });
+  }
+}
+
+function ensureLiveStickLoop() {
+  if (!liveControl.txTimer) {
+    liveControl.txTimer = setInterval(flushLiveStickInput, 50);
+  }
+}
+
+function clearLiveStickInputs() {
+  liveControl.kbKeys.clear();
+  liveControl.btnKeys.clear();
+  flushLiveStickInput();
+}
+
+function renderLiveFlightDeck(pkt) {
+  if (!liveFlightDeck || dashboardMode !== "live") return;
+  const mode = String(pkt.sim?.mode || "").toUpperCase();
+  const state = String(pkt.sim?.state || "").toUpperCase();
+  const apStr = String(pkt.sim?.autopilot || "").toLowerCase();
+  const blkActive = Boolean(pkt.blackout && pkt.blackout.active);
+
+  if (btnLiveManual) {
+    btnLiveManual.classList.toggle("primary", mode === "MANUAL");
+  }
+  if (btnLiveAuto) {
+    btnLiveAuto.classList.toggle("primary", mode === "AUTOPILOT");
+  }
+  if (liveTrajSelect && document.activeElement !== liveTrajSelect) {
+    if (apStr.includes("figure_eight")) liveTrajSelect.value = "figure_eight";
+    else if (apStr.includes("urban_patrol")) liveTrajSelect.value = "urban_patrol";
+  }
+  if (btnLivePause) {
+    btnLivePause.textContent = state === "PAUSED" ? "Resume" : "Pause";
+  }
+  if (btnLiveBlackout) {
+    btnLiveBlackout.disabled = blkActive;
+    btnLiveBlackout.textContent = blkActive ? "A2 Blackout Running..." : "Trigger A2 Blackout (3.0s)";
+  }
+}
+
+if (btnLiveManual) {
+  btnLiveManual.onclick = () => sendLiveCommand({ type: "cmd", cmd: "set_mode", mode: "MANUAL" });
+}
+if (btnLiveAuto) {
+  btnLiveAuto.onclick = () => sendLiveCommand({ type: "cmd", cmd: "set_mode", mode: "AUTOPILOT" });
+}
+if (liveTrajSelect) {
+  liveTrajSelect.onchange = () => {
+    sendLiveCommand({ type: "cmd", cmd: "set_trajectory", trajectory: liveTrajSelect.value });
+  };
+}
+if (btnLivePause) {
+  btnLivePause.onclick = () => sendLiveCommand({ type: "cmd", cmd: "toggle_pause" });
+}
+if (btnLiveReset) {
+  btnLiveReset.onclick = () => {
+    clearLiveStickInputs();
+    sendLiveCommand({ type: "cmd", cmd: "reset" });
+  };
+}
+if (btnLiveBlackout) {
+  btnLiveBlackout.onclick = () => sendLiveCommand({ type: "cmd", cmd: "trigger_blackout" });
+}
+
+flightPadButtons.forEach((btn) => {
+  const fcmd = btn.getAttribute("data-fcmd");
+  const startHold = (e) => {
+    e.preventDefault();
+    liveControl.btnKeys.add(fcmd);
+    ensureLiveStickLoop();
+    flushLiveStickInput();
+  };
+  const endHold = () => {
+    if (liveControl.btnKeys.delete(fcmd)) {
+      flushLiveStickInput();
+    }
+  };
+  btn.addEventListener("pointerdown", startHold);
+  btn.addEventListener("pointerup", endHold);
+  btn.addEventListener("pointercancel", endHold);
+  btn.addEventListener("pointerleave", endHold);
+});
+
+const KBD_FLIGHT_MAP = {
+  KeyW: "fwd",
+  KeyS: "back",
+  KeyA: "left",
+  KeyD: "right",
+  KeyQ: "yaw_l",
+  KeyE: "yaw_r",
+  Space: "up",
+  ArrowUp: "up",
+  KeyC: "down",
+  ArrowDown: "down",
+  ShiftLeft: "boost",
+  ShiftRight: "boost",
+};
+
+function isTypingInField(target) {
+  if (!target) return false;
+  const tag = String(target.tagName || "").toUpperCase();
+  if (tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (tag === "INPUT") {
+    const t = String(target.type || "text").toLowerCase();
+    return t !== "checkbox" && t !== "button";
+  }
+  return Boolean(target.isContentEditable);
+}
+
+window.addEventListener("keydown", (e) => {
+  if (dashboardMode !== "live" || !chkKbdFlight || !chkKbdFlight.checked) return;
+  if (isTypingInField(e.target)) return;
+
+  const stick = KBD_FLIGHT_MAP[e.code];
+  if (stick) {
+    if (e.code === "Space" || e.code === "ArrowUp" || e.code === "ArrowDown") {
+      e.preventDefault();
+    }
+    if (!liveControl.kbKeys.has(stick)) {
+      liveControl.kbKeys.add(stick);
+      ensureLiveStickLoop();
+      flushLiveStickInput();
+    }
+    return;
+  }
+
+  if (e.repeat) return;
+  if (e.code === "KeyM") {
+    sendLiveCommand({ type: "cmd", cmd: "toggle_mode" });
+  } else if (e.code === "KeyB") {
+    sendLiveCommand({ type: "cmd", cmd: "trigger_blackout" });
+  } else if (e.code === "KeyR") {
+    clearLiveStickInputs();
+    sendLiveCommand({ type: "cmd", cmd: "reset" });
+  } else if (e.code === "KeyP") {
+    sendLiveCommand({ type: "cmd", cmd: "toggle_pause" });
+  }
+});
+
+window.addEventListener("keyup", (e) => {
+  const stick = KBD_FLIGHT_MAP[e.code];
+  if (stick && liveControl.kbKeys.delete(stick)) {
+    flushLiveStickInput();
+  }
+});
+
+window.addEventListener("blur", clearLiveStickInputs);
 
 btnModeReplay.onclick = () => setDashboardMode("replay");
 btnModeLive.onclick = () => setDashboardMode("live");

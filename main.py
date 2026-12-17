@@ -110,6 +110,8 @@ def main() -> int:
             cmd.append("--batch")
         if cfg.simulation.headless:
             cmd.extend(["--mode=fast", "--no-rendering", "--minimize"])
+        elif args.live_bridge:
+            cmd.append("--mode=realtime")
         cmd.append(str(world_path))
         print(f"Launching Webots: {' '.join(cmd)}")
         env = os.environ.copy()

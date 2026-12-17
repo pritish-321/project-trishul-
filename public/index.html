@@ -96,6 +96,7 @@
           </span>
           <button id="btn-view" class="btn accent-outline" type="button">View: 3D Tactical</button>
           <button id="btn-follow" class="btn" type="button">Camera: Free Orbit</button>
+          <button id="btn-cam-reset" class="btn" type="button">Reset Cam</button>
         </div>
       </div>
     </section>
@@ -130,6 +131,51 @@
             <span><i class="swatch imu"></i>IMU-Only Baseline (Planar @ gt[2])</span>
             <span><i class="swatch blk"></i>A2 Blackout Markers</span>
             <span><i class="swatch shadow"></i>GT Ground Shadow (0.05m)</span>
+          </div>
+
+          <div id="live-flight-deck" class="live-flight-deck hidden" aria-label="Live Drone Flight Controls">
+            <div class="flight-deck-row">
+              <div class="flight-deck-group">
+                <span class="deck-label">FLIGHT MODE</span>
+                <button id="btn-live-manual" class="btn" type="button" title="Keyboard: M">MANUAL (WASD)</button>
+                <button id="btn-live-auto" class="btn" type="button" title="Keyboard: M">AUTOPILOT</button>
+                <select id="live-traj-select" class="deck-select" aria-label="Autopilot Trajectory">
+                  <option value="urban_patrol">Urban Patrol</option>
+                  <option value="figure_eight">Figure-Eight</option>
+                </select>
+              </div>
+              <div class="flight-deck-group">
+                <button id="btn-live-pause" class="btn" type="button" title="Keyboard: P">Pause</button>
+                <button id="btn-live-reset" class="btn" type="button" title="Keyboard: R">Reset Home</button>
+                <button id="btn-live-blackout" class="btn danger" type="button" title="Keyboard: B">Trigger A2 Blackout (3.0s)</button>
+              </div>
+            </div>
+            <div class="flight-deck-pad-row">
+              <div class="flight-keypad" role="group" aria-label="Live Flight Control Pad">
+                <div class="key-row">
+                  <button class="f-key" data-fcmd="yaw_l" type="button"><span>Q</span><small>Yaw L</small></button>
+                  <button class="f-key" data-fcmd="fwd" type="button"><span>W</span><small>Fwd</small></button>
+                  <button class="f-key" data-fcmd="yaw_r" type="button"><span>E</span><small>Yaw R</small></button>
+                  <button class="f-key wide" data-fcmd="up" type="button"><span>Space</span><small>Climb</small></button>
+                </div>
+                <div class="key-row">
+                  <button class="f-key" data-fcmd="left" type="button"><span>A</span><small>Left</small></button>
+                  <button class="f-key" data-fcmd="back" type="button"><span>S</span><small>Back</small></button>
+                  <button class="f-key" data-fcmd="right" type="button"><span>D</span><small>Right</small></button>
+                  <button class="f-key wide" data-fcmd="down" type="button"><span>C</span><small>Descend</small></button>
+                  <button class="f-key wide" data-fcmd="boost" type="button"><span>Shift</span><small>Boost</small></button>
+                </div>
+              </div>
+              <div class="flight-deck-telemetry">
+                <label class="conn-check">
+                  <input id="chk-kbd-flight" type="checkbox" checked />
+                  Keyboard Flight Capture (W/A/S/D · Q/E · Space/C · Shift · M/B/R/P)
+                </label>
+                <div id="live-cmd-readout" class="cmd-readout mono">
+                  CMD: IDLE (0.00, 0.00, 0.00) · Yaw 0.00 · Press WASD or hold buttons to fly
+                </div>
+              </div>
+            </div>
           </div>
         </article>
 
